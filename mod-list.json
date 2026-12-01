@@ -1,0 +1,40 @@
+{
+  "version": "2",
+  "author": "happyloa",
+  "authorURL": "https://github.com/happyloa",
+  "supportURL": "",
+  "mods": [
+    {
+      "name": "TldItemSpawner",
+      "displayName": "Item Spawner",
+      "type": "mod",
+      "version": "1.0.0",
+      "released": "2026-12-01",
+      "updated": "2026-12-01",
+      "downloadURL": "https://github.com/happyloa/TldItemSpawner/releases/download/v1.0.0/TldItemSpawner.dll",
+      "modURL": "https://github.com/happyloa/TldItemSpawner",
+      "description": "Press P in Survival Mode to browse, search, and place gear, rare items, and decorations at your feet. Choose the quantity and condition. English and Traditional Chinese UI.",
+      "tags": "spawn, items, gear, inventory, decorations, cheat",
+      "categories": ["Cheats", "Gear Items"],
+      "gameversion": ["vanilla"],
+      "images": [],
+      "dependencies": ["ModSettings"],
+      "aliases": ["Item Spawner", "物品生成器"],
+      "status": {
+        "working": true,
+        "beta": false,
+        "patchnotes": "Initial release.",
+        "notes": "",
+        "issues": ""
+      },
+      "testedon": {
+        "tldversion": "2.60",
+        "mlversion": "0.7.3"
+      },
+      "updater": {
+        "enable": true,
+        "downloads": []
+      }
+    }
+  ]
+}

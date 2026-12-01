@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net6.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <LangVersion>10.0</LangVersion>
+    <DebugType>none</DebugType>
+    <Deterministic>true</Deterministic>
+    <TldPath Condition="'$(TldPath)' == ''">$(TLD_PATH)</TldPath>
+    <GameAssemblies>$(TldPath)/MelonLoader/Il2CppAssemblies</GameAssemblies>
+    <LoaderAssemblies>$(TldPath)/MelonLoader/net6</LoaderAssemblies>
+  </PropertyGroup>
+  <ItemGroup>
+    <GameReference Include="Assembly-CSharp;Il2Cppmscorlib;Il2CppTLD.Addressables;Unity.Addressables;Unity.ResourceManager;UnityEngine.CoreModule;UnityEngine.IMGUIModule;UnityEngine.InputLegacyModule;UnityEngine.TextRenderingModule;UnityEngine.PhysicsModule;UnityEngine.SharedInternalsModule" />
+    <Reference Include="@(GameReference->'$(GameAssemblies)/%(Identity).dll')">
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="MelonLoader">
+      <HintPath>$(LoaderAssemblies)/MelonLoader.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Il2CppInterop.Runtime">
+      <HintPath>$(LoaderAssemblies)/Il2CppInterop.Runtime.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="ModSettings">
+      <HintPath>$(TldPath)/Mods/ModSettings.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+  <Target Name="CheckTldPath" BeforeTargets="ResolveAssemblyReferences">
+    <Error Condition="!Exists('$(GameAssemblies)/Assembly-CSharp.dll')" Text="Set TLD_PATH (or -p:TldPath) to a The Long Dark installation with generated MelonLoader assemblies." />
+    <Error Condition="!Exists('$(TldPath)/Mods/ModSettings.dll')" Text="Install ModSettings in the selected game directory before building." />
+  </Target>
+</Project>
