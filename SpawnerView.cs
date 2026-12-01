@@ -10,7 +10,8 @@ internal sealed class SpawnerView
 {
     private enum OptionMenu { None, Filter, Sort }
     private enum SortOrder { Name, CaloriesHigh, CaloriesLow, WeightHigh, WeightLow }
-    private const int PageSize = 7;
+    private const int StandardPageSize = 7;
+    private const int LargeTextPageSize = 6;
     private const float Width = 848f;
     private const float Height = 628f;
     private const float CategoryRowHeight = 27f;
@@ -74,6 +75,8 @@ internal sealed class SpawnerView
     private int catalogRevision = -1;
     private bool wasReady;
     private int page;
+    private int pageSize = StandardPageSize;
+    private int appliedTextScale;
     private int quantity = 1;
     private int condition = 100;
     private string status = "";
@@ -109,9 +112,15 @@ internal sealed class SpawnerView
             status += L($"（狀況 {actualCondition}%）", $" ({actualCondition}% condition)");
     }
 
-    internal void Draw(KeyCode openKey, bool spawning, Action close, Action<CatalogItem, int, int> spawn)
+    internal void Draw(SpawnerSettings settings, bool spawning, Action close, Action<CatalogItem, int, int> spawn)
     {
-        EnsureStyles();
+        int screenWidth = Screen.width;
+        int screenHeight = Screen.height;
+        float scale = PanelScaleForScreen(screenWidth, screenHeight, settings.PanelScale);
+        if (scale <= 0f)
+            return;
+
+        EnsureStyles(settings.TextScale);
         if (catalogRevision != catalog.Revision || wasReady != catalog.IsReady)
             RefreshResults();
 
@@ -120,21 +129,18 @@ internal sealed class SpawnerView
         var oldContentColor = GUI.contentColor;
         var oldBackgroundColor = GUI.backgroundColor;
         var oldDepth = GUI.depth;
-        float scale = Mathf.Min(1.25f, (Screen.width - 28f) / Width, (Screen.height - 28f) / Height);
-        if (scale <= 0f)
-            return;
         try
         {
             GUI.depth = -1000;
             GUI.color = Color.white;
             GUI.contentColor = Color.white;
             GUI.backgroundColor = Color.white;
-            Paint(new Rect(0, 0, Screen.width, Screen.height), new Color(0, 0, 0, 0.45f));
+            Paint(new Rect(0, 0, screenWidth, screenHeight), new Color(0, 0, 0, 0.45f));
             GUI.matrix = Matrix4x4.TRS(
-                new Vector3((Screen.width - Width * scale) / 2f, (Screen.height - Height * scale) / 2f, 0f),
+                new Vector3((screenWidth - Width * scale) / 2f, (screenHeight - Height * scale) / 2f, 0f),
                 Quaternion.identity, new Vector3(scale, scale, 1f));
             DismissOptionMenuOnOutsideClick();
-            DrawHeader(openKey, close);
+            DrawHeader(settings, close);
             DrawCategories();
             DrawResults(spawning);
             DrawControls(spawning, spawn);
@@ -150,17 +156,51 @@ internal sealed class SpawnerView
         }
     }
 
-    private void DrawHeader(KeyCode openKey, Action close)
+    private static float PanelScaleForScreen(int screenWidth, int screenHeight, int percent)
+    {
+        const float referenceHeight = 1080f;
+        const float referenceScale = 1.25f;
+        float proportionalScale = referenceScale * (screenHeight / referenceHeight) * (percent / 100f);
+        float margin = Math.Max(14f, 28f * screenHeight / referenceHeight);
+        float availableScale = Math.Min((screenWidth - margin) / Width, (screenHeight - margin) / Height);
+        return Math.Min(proportionalScale, availableScale);
+    }
+
+    private void DrawHeader(SpawnerSettings settings, Action close)
     {
         Paint(new Rect(0, 0, Width, Height), Background);
         Paint(new Rect(0, 0, Width, 3), Accent);
-        Label(new Rect(24, 16, 470, 34), L("物品生成器", "Item Spawner"), titleStyle!, Text);
-        Label(new Rect(24, 50, 460, 20), L("將選取的物品放到角色腳邊", "Place selected items at your feet"), smallStyle, Muted);
-        string shortcut = openKey == KeyCode.None ? "Esc" : $"{openKey} / Esc";
-        Label(new Rect(678, 27, 96, 34), shortcut, buttonStyle, Muted);
+        Label(new Rect(24, 9, 400, 46), L("物品生成器", "Item Spawner"), titleStyle!, Text);
+        Label(new Rect(24, 54, 385, 23), L("將選取的物品放到角色腳邊", "Place selected items at your feet"), smallStyle, Muted);
+        DrawScaleControl(416, L("介面", "Panel"), settings.PanelScale, settings.AdjustPanelScale);
+        DrawScaleControl(550, L("文字", "Text"), settings.TextScale, settings.AdjustTextScale);
+        string shortcut = settings.OpenKey == KeyCode.None ? "Esc" : $"{settings.OpenKey} / Esc";
+        Label(new Rect(682, 26, 92, 36), shortcut, buttonStyle, Muted);
         if (Button(new Rect(782, 26, 42, 36), "×"))
             close();
         Paint(new Rect(0, 82, Width, 1), Line);
+    }
+
+    private void DrawScaleControl(float x, string name, int percent, Action<int> adjust)
+    {
+        Label(new Rect(x, 10, 118, 23), name, buttonStyle, Muted);
+        Label(new Rect(x + 31, 36, 56, 29), $"{percent}%", buttonStyle, Text);
+
+        bool enabled = GUI.enabled;
+        try
+        {
+            GUI.enabled = enabled && percent > SpawnerSettings.MinimumScalePercent;
+            if (Button(new Rect(x, 36, 31, 29), "−"))
+                adjust(-SpawnerSettings.ScaleStepPercent);
+
+            GUI.enabled = enabled && percent < SpawnerSettings.MaximumScalePercent;
+            if (Button(new Rect(x + 87, 36, 31, 29), "+"))
+                adjust(SpawnerSettings.ScaleStepPercent);
+        }
+        finally
+        {
+            GUI.enabled = enabled;
+        }
     }
 
     private void DrawCategories()
@@ -287,11 +327,12 @@ internal sealed class SpawnerView
 
         if (results.Count == 0)
             Label(new Rect(215, 207, 602, 30), L("找不到符合的物品。", "No matching items."), labelStyle, Muted);
-        int first = page * PageSize;
-        for (int i = 0; i < PageSize && first + i < results.Count; i++)
+        int first = page * pageSize;
+        float rowPitch = pageSize == LargeTextPageSize ? 47f : 41f;
+        for (int i = 0; i < pageSize && first + i < results.Count; i++)
         {
             var item = results[first + i];
-            var row = new Rect(207, 195 + i * 41, 617, 37);
+            var row = new Rect(207, 195 + i * rowPitch, 617, rowPitch - 4);
             var color = selection?.Key == item.Key ? Selected : Field;
             if (optionMenu == OptionMenu.None && row.Contains(Event.current.mousePosition))
                 color = Hover;
@@ -302,8 +343,9 @@ internal sealed class SpawnerView
                 SearchFocused = false;
                 status = "";
             }
-            Label(new Rect(row.x + 10, row.y + 1, row.width - 152, 18), item.Name, labelStyle, Text);
-            Label(new Rect(row.x + 10, row.y + 20, row.width - 152, 13), item.Key, idStyle, Muted);
+            float middle = row.height * 0.55f;
+            Label(new Rect(row.x + 10, row.y + 1, row.width - 152, middle - 1), item.Name, labelStyle, Text);
+            Label(new Rect(row.x + 10, row.y + middle, row.width - 152, row.height - middle - 1), item.Key, idStyle, Muted);
             DrawResultMetric(row, item);
         }
 
@@ -325,10 +367,11 @@ internal sealed class SpawnerView
                 calories = $"{min:0}–{max:0} kcal";
 
             ItemFacet origin = food.IsNatural ? ItemFacet.Natural : food.IsPackaged ? ItemFacet.Packaged : ItemFacet.Prepared;
-            Label(new Rect(metricRect.x, row.y + 1, metricRect.width, 18), calories, buttonStyle, Accent);
+            float middle = row.height * 0.52f;
+            Label(new Rect(metricRect.x, row.y + 1, metricRect.width, middle - 1), calories, buttonStyle, Accent);
             string detail = sort is SortOrder.WeightHigh or SortOrder.WeightLow
                 ? FormatWeight(item) : FilterName(origin, true);
-            Label(new Rect(metricRect.x, row.y + 18, metricRect.width, 15), detail, buttonStyle, Muted);
+            Label(new Rect(metricRect.x, row.y + middle, metricRect.width, row.height - middle - 1), detail, buttonStyle, Muted);
             return;
         }
 
@@ -593,7 +636,7 @@ internal sealed class SpawnerView
         return descending ? other.CompareTo(a) : a.CompareTo(other);
     }
 
-    private int LastPage => Math.Max(0, (results.Count - 1) / PageSize);
+    private int LastPage => Math.Max(0, (results.Count - 1) / pageSize);
     private string L(string chineseText, string englishText) => chinese ? chineseText : englishText;
 
     private static (string Chinese, string English) CategoryNames(Category category)
@@ -630,31 +673,46 @@ internal sealed class SpawnerView
         }
     }
 
-    private void EnsureStyles()
+    private void EnsureStyles(int textScale)
     {
-        if (titleStyle != null)
-            return;
-        font = Font.CreateDynamicFontFromOSFont("Microsoft JhengHei", 16);
-        if (font != null && !font.HasCharacter('物'))
-            font = Font.CreateDynamicFontFromOSFont("Noto Sans CJK TC", 16);
-        if (font != null && !font.HasCharacter('物'))
-            font = null;
+        if (titleStyle == null)
+        {
+            font = Font.CreateDynamicFontFromOSFont("Microsoft JhengHei", 16);
+            if (font != null && !font.HasCharacter('物'))
+                font = Font.CreateDynamicFontFromOSFont("Noto Sans CJK TC", 16);
+            if (font != null && !font.HasCharacter('物'))
+                font = null;
 
-        titleStyle = MakeStyle(28, TextAnchor.MiddleLeft, FontStyle.Bold);
-        labelStyle = MakeStyle(15, TextAnchor.MiddleLeft);
-        smallStyle = MakeStyle(13, TextAnchor.MiddleLeft);
-        idStyle = MakeStyle(11, TextAnchor.MiddleLeft);
-        buttonStyle = MakeStyle(14, TextAnchor.MiddleCenter);
-        listStyle = MakeStyle(14, TextAnchor.MiddleLeft);
-        listStyle.padding = new RectOffset(8, 2, 0, 0);
+            titleStyle = MakeStyle(TextAnchor.MiddleLeft, FontStyle.Bold);
+            labelStyle = MakeStyle(TextAnchor.MiddleLeft);
+            smallStyle = MakeStyle(TextAnchor.MiddleLeft);
+            idStyle = MakeStyle(TextAnchor.MiddleLeft);
+            buttonStyle = MakeStyle(TextAnchor.MiddleCenter);
+            listStyle = MakeStyle(TextAnchor.MiddleLeft);
+            listStyle.padding = new RectOffset(8, 2, 0, 0);
+        }
+        if (appliedTextScale == textScale)
+            return;
+
+        appliedTextScale = textScale;
+        float factor = textScale / 100f;
+        titleStyle.fontSize = Mathf.RoundToInt(28 * factor);
+        labelStyle.fontSize = Mathf.RoundToInt(15 * factor);
+        smallStyle.fontSize = Mathf.RoundToInt(13 * factor);
+        idStyle.fontSize = Mathf.RoundToInt(11 * factor);
+        buttonStyle.fontSize = Mathf.RoundToInt(14 * factor);
+        listStyle.fontSize = buttonStyle.fontSize;
+
+        int firstVisible = page * pageSize;
+        pageSize = textScale > 115 ? LargeTextPageSize : StandardPageSize;
+        page = Math.Min(firstVisible / pageSize, LastPage);
     }
 
-    private GUIStyle MakeStyle(int size, TextAnchor anchor, FontStyle weight = FontStyle.Normal)
+    private GUIStyle MakeStyle(TextAnchor anchor, FontStyle weight = FontStyle.Normal)
     {
         var style = new GUIStyle
         {
             font = font,
-            fontSize = size,
             fontStyle = weight,
             alignment = anchor,
             clipping = TextClipping.Clip

@@ -9,7 +9,7 @@ using UnityEngine.AddressableAssets;
 using GameInput = Il2Cpp.InputManager;
 using UnityObject = UnityEngine.Object;
 
-[assembly: MelonInfo(typeof(TldItemSpawner.ItemSpawnerMod), "Item Spawner", "1.1.0", "happyloa")]
+[assembly: MelonInfo(typeof(TldItemSpawner.ItemSpawnerMod), "Item Spawner", "1.2.0", "happyloa")]
 [assembly: MelonGame("Hinterland", "TheLongDark")]
 
 namespace TldItemSpawner;
@@ -85,7 +85,7 @@ public sealed class ItemSpawnerMod : MelonMod
             return;
         try
         {
-            view.Draw(settings.OpenKey, request != null, () => closeRequested = true, BeginSpawn);
+            view.Draw(settings, request != null, () => closeRequested = true, BeginSpawn);
         }
         catch (Exception error)
         {
@@ -320,6 +320,10 @@ internal enum SpawnerLanguage { Auto, TraditionalChinese, English }
 
 internal sealed class SpawnerSettings : JsonModSettings
 {
+    internal const int MinimumScalePercent = 70;
+    internal const int MaximumScalePercent = 130;
+    internal const int ScaleStepPercent = 5;
+
     [Name("Open item spawner / 開啟物品生成器")]
     [Description("Keyboard shortcut used during gameplay. / 遊戲中的開啟按鍵。")]
     public KeyCode OpenKey = KeyCode.P;
@@ -328,4 +332,34 @@ internal sealed class SpawnerSettings : JsonModSettings
     [Description("Auto follows the game language. Item names use the game's translation. / 自動跟隨遊戲語言，物品名稱使用遊戲翻譯。")]
     [Choice("Auto / 自動", "繁體中文", "English")]
     public SpawnerLanguage Language = SpawnerLanguage.Auto;
+
+    [Section("Interface / 介面")]
+    [Name("Panel scale / 介面縮放")]
+    [Description("Relative to the size chosen for the current resolution. / 以目前解析度的自動大小為基準。")]
+    [Slider(MinimumScalePercent, MaximumScalePercent, NumberFormat = "0'%'")]
+    public int PanelScalePercent = 100;
+
+    [Name("Text scale / 文字縮放")]
+    [Description("Adjusts the text inside the panel. / 調整面板內的文字大小。")]
+    [Slider(MinimumScalePercent, MaximumScalePercent, NumberFormat = "0'%'")]
+    public int TextScalePercent = 100;
+
+    internal int PanelScale => ClampScale(PanelScalePercent);
+    internal int TextScale => ClampScale(TextScalePercent);
+
+    internal void AdjustPanelScale(int change) => AdjustScale(ref PanelScalePercent, change);
+    internal void AdjustTextScale(int change) => AdjustScale(ref TextScalePercent, change);
+
+    internal static int ClampScale(int percent) => Math.Clamp(percent, MinimumScalePercent, MaximumScalePercent);
+
+    private void AdjustScale(ref int percent, int change)
+    {
+        int updated = ClampScale(ClampScale(percent) + change);
+        if (updated == percent)
+            return;
+
+        percent = updated;
+        Save();
+        RefreshGUI();
+    }
 }
