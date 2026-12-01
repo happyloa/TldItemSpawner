@@ -8,10 +8,10 @@
       "name": "TldItemSpawner",
       "displayName": "Item Spawner",
       "type": "mod",
-      "version": "1.2.0",
+      "version": "1.2.1",
       "released": "2026-12-01",
       "updated": "2026-12-01",
-      "downloadURL": "https://github.com/happyloa/TldItemSpawner/releases/download/v1.2.0/TldItemSpawner.dll",
+      "downloadURL": "https://github.com/happyloa/TldItemSpawner/releases/download/v1.2.1/TldItemSpawner.dll",
       "modURL": "https://github.com/happyloa/TldItemSpawner",
       "description": "Press P in Survival Mode to browse, filter, sort, and place gear, rare items, and decorations at your feet. Each category has its own filters, with calorie sorting for food. English and Traditional Chinese UI.",
       "tags": "spawn, items, gear, inventory, decorations, cheat",
@@ -23,7 +23,7 @@
       "status": {
         "working": true,
         "beta": false,
-        "patchnotes": "Added automatic resolution scaling and separate in-menu panel and text size controls. Choices are saved in Mod Settings.",
+        "patchnotes": "Fixed the percentage labels for the independent panel and text sliders in Mod Settings.",
         "notes": "",
         "issues": ""
       },

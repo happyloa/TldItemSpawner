@@ -9,7 +9,7 @@ using UnityEngine.AddressableAssets;
 using GameInput = Il2Cpp.InputManager;
 using UnityObject = UnityEngine.Object;
 
-[assembly: MelonInfo(typeof(TldItemSpawner.ItemSpawnerMod), "Item Spawner", "1.2.0", "happyloa")]
+[assembly: MelonInfo(typeof(TldItemSpawner.ItemSpawnerMod), "Item Spawner", "1.2.1", "happyloa")]
 [assembly: MelonGame("Hinterland", "TheLongDark")]
 
 namespace TldItemSpawner;
@@ -336,12 +336,12 @@ internal sealed class SpawnerSettings : JsonModSettings
     [Section("Interface / 介面")]
     [Name("Panel scale / 介面縮放")]
     [Description("Relative to the size chosen for the current resolution. / 以目前解析度的自動大小為基準。")]
-    [Slider(MinimumScalePercent, MaximumScalePercent, NumberFormat = "0'%'")]
+    [Slider(MinimumScalePercent, MaximumScalePercent, NumberFormat = "{0:0}%")]
     public int PanelScalePercent = 100;
 
     [Name("Text scale / 文字縮放")]
     [Description("Adjusts the text inside the panel. / 調整面板內的文字大小。")]
-    [Slider(MinimumScalePercent, MaximumScalePercent, NumberFormat = "0'%'")]
+    [Slider(MinimumScalePercent, MaximumScalePercent, NumberFormat = "{0:0}%")]
     public int TextScalePercent = 100;
 
     internal int PanelScale => ClampScale(PanelScalePercent);
