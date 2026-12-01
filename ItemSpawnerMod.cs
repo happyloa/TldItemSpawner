@@ -9,7 +9,7 @@ using UnityEngine.AddressableAssets;
 using GameInput = Il2Cpp.InputManager;
 using UnityObject = UnityEngine.Object;
 
-[assembly: MelonInfo(typeof(TldItemSpawner.ItemSpawnerMod), "Item Spawner", "1.0.0", "happyloa")]
+[assembly: MelonInfo(typeof(TldItemSpawner.ItemSpawnerMod), "Item Spawner", "1.1.0", "happyloa")]
 [assembly: MelonGame("Hinterland", "TheLongDark")]
 
 namespace TldItemSpawner;

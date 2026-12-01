@@ -10,7 +10,7 @@
     <LoaderAssemblies>$(TldPath)/MelonLoader/net6</LoaderAssemblies>
   </PropertyGroup>
   <ItemGroup>
-    <GameReference Include="Assembly-CSharp;Il2Cppmscorlib;Il2CppTLD.Addressables;Unity.Addressables;Unity.ResourceManager;UnityEngine.CoreModule;UnityEngine.IMGUIModule;UnityEngine.InputLegacyModule;UnityEngine.TextRenderingModule;UnityEngine.PhysicsModule;UnityEngine.SharedInternalsModule" />
+    <GameReference Include="Assembly-CSharp;Il2Cppmscorlib;Il2CppTLD.Addressables;Il2CppTLD.IntBackedUnit;Unity.Addressables;Unity.ResourceManager;UnityEngine.CoreModule;UnityEngine.IMGUIModule;UnityEngine.InputLegacyModule;UnityEngine.TextRenderingModule;UnityEngine.PhysicsModule;UnityEngine.SharedInternalsModule" />
     <Reference Include="@(GameReference->'$(GameAssemblies)/%(Identity).dll')">
       <Private>false</Private>
     </Reference>

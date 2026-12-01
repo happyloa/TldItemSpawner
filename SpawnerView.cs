@@ -8,11 +8,15 @@ namespace TldItemSpawner;
 
 internal sealed class SpawnerView
 {
-    private const int PageSize = 8;
+    private enum OptionMenu { None, Filter, Sort }
+    private enum SortOrder { Name, CaloriesHigh, CaloriesLow, WeightHigh, WeightLow }
+    private const int PageSize = 7;
     private const float Width = 848f;
     private const float Height = 628f;
     private const float CategoryRowHeight = 27f;
     private const float CategorySectionHeight = 27f;
+    private static readonly Rect FilterButton = new(207, 135, 302, 32);
+    private static readonly Rect SortButton = new(517, 135, 307, 32);
 
     private static readonly Color Background = new(0.065f, 0.09f, 0.105f, 0.985f);
     private static readonly Color Sidebar = new(0.09f, 0.12f, 0.135f);
@@ -50,6 +54,9 @@ internal sealed class SpawnerView
     private readonly ItemCatalog catalog;
     private readonly List<CatalogItem> results = new();
     private Category category;
+    private ItemFacet activeFilter;
+    private SortOrder sort;
+    private OptionMenu optionMenu;
     private CatalogItem? selection;
     private GUIStyle? titleStyle;
     private GUIStyle labelStyle = null!;
@@ -85,6 +92,7 @@ internal sealed class SpawnerView
         quantity = 1;
         condition = 100;
         SearchFocused = false;
+        optionMenu = OptionMenu.None;
         searchSelectAll = false;
         draggingCategoryScrollbar = false;
         catalogRevision = -1;
@@ -125,10 +133,12 @@ internal sealed class SpawnerView
             GUI.matrix = Matrix4x4.TRS(
                 new Vector3((Screen.width - Width * scale) / 2f, (Screen.height - Height * scale) / 2f, 0f),
                 Quaternion.identity, new Vector3(scale, scale, 1f));
+            DismissOptionMenuOnOutsideClick();
             DrawHeader(openKey, close);
             DrawCategories();
             DrawResults(spawning);
             DrawControls(spawning, spawn);
+            DrawOptionMenu();
         }
         finally
         {
@@ -179,10 +189,7 @@ internal sealed class SpawnerView
                 if (Button(new Rect(0, y, viewport.width, CategoryRowHeight - 2), L(chineseLabel, englishLabel),
                     id == category, listStyle))
                 {
-                    category = id;
-                    page = 0;
-                    SearchFocused = false;
-                    RefreshResults();
+                    ChangeCategory(id);
                 }
                 y += CategoryRowHeight;
             }
@@ -229,6 +236,21 @@ internal sealed class SpawnerView
             draggingCategoryScrollbar ? Accent : Line);
     }
 
+    private void ChangeCategory(Category next)
+    {
+        if (next != category)
+        {
+            category = next;
+            activeFilter = ItemFacet.All;
+            sort = SortOrder.Name;
+            page = 0;
+            optionMenu = OptionMenu.None;
+            catalog.RequestDetails(category);
+            RefreshResults();
+        }
+        SearchFocused = false;
+    }
+
     private void DrawResults(bool spawning)
     {
         var searchRect = new Rect(207, 93, 551, 36);
@@ -242,30 +264,39 @@ internal sealed class SpawnerView
             RefreshResults();
         }
 
-        string indexText = catalog.IsReady
+        if (Button(FilterButton, L("篩選 · ", "Filter · ") + FilterName(activeFilter) + "  ▾",
+            optionMenu == OptionMenu.Filter, listStyle))
+            ToggleOptions(OptionMenu.Filter);
+
+        if (Button(SortButton, SortName(sort) + "  ▾", optionMenu == OptionMenu.Sort, listStyle))
+            ToggleOptions(OptionMenu.Sort);
+
+        string indexText = catalog.DetailsPending(category)
+            ? L($"讀取分類資料中… · {results.Count} 項結果", $"Reading filter details… · {results.Count} results")
+            : catalog.IsReady
             ? L($"{results.Count} 項結果 · 共 {catalog.Count} 項", $"{results.Count} results · {catalog.Count} total")
             : L($"載入物品中… 已找到 {catalog.Count} 項", $"Loading items… {catalog.Count} found");
-        Label(new Rect(208, 134, 615, 20), indexText, smallStyle, Muted);
+        Label(new Rect(208, 172, 615, 20), indexText, smallStyle, Muted);
 
-        if (Event.current.type == EventType.ScrollWheel && new Rect(204, 157, 620, 326).Contains(Event.current.mousePosition))
+        if (optionMenu == OptionMenu.None && Event.current.type == EventType.ScrollWheel &&
+            new Rect(204, 195, 620, 285).Contains(Event.current.mousePosition))
         {
             page = Mathf.Clamp(page + Math.Sign(Event.current.delta.y), 0, LastPage);
             Event.current.Use();
         }
 
         if (results.Count == 0)
-            Label(new Rect(215, 170, 602, 30), L("找不到符合的物品。", "No matching items."), labelStyle, Muted);
+            Label(new Rect(215, 207, 602, 30), L("找不到符合的物品。", "No matching items."), labelStyle, Muted);
         int first = page * PageSize;
         for (int i = 0; i < PageSize && first + i < results.Count; i++)
         {
             var item = results[first + i];
-            var row = new Rect(207, 157 + i * 41, 617, 37);
+            var row = new Rect(207, 195 + i * 41, 617, 37);
             var color = selection?.Key == item.Key ? Selected : Field;
-            if (row.Contains(Event.current.mousePosition))
+            if (optionMenu == OptionMenu.None && row.Contains(Event.current.mousePosition))
                 color = Hover;
             Paint(row, color);
-            var (primaryChinese, primaryEnglish) = CategoryNames(item.Primary);
-            if (GUI.Button(row, "", buttonStyle) && !spawning)
+            if (optionMenu == OptionMenu.None && GUI.Button(row, "", buttonStyle) && !spawning)
             {
                 selection = item;
                 SearchFocused = false;
@@ -273,15 +304,160 @@ internal sealed class SpawnerView
             }
             Label(new Rect(row.x + 10, row.y + 1, row.width - 152, 18), item.Name, labelStyle, Text);
             Label(new Rect(row.x + 10, row.y + 20, row.width - 152, 13), item.Key, idStyle, Muted);
-            Label(new Rect(row.xMax - 133, row.y, 122, row.height), L(primaryChinese, primaryEnglish), buttonStyle, Accent);
+            DrawResultMetric(row, item);
         }
 
-        if (Button(new Rect(207, 490, 92, 31), L("上一頁", "‹ Previous")))
+        if (optionMenu == OptionMenu.None && Button(new Rect(207, 490, 92, 31), L("上一頁", "‹ Previous")))
             page = Math.Max(0, page - 1);
         Label(new Rect(305, 490, 100, 31), $"{page + 1} / {LastPage + 1}", buttonStyle, Muted);
-        if (Button(new Rect(409, 490, 92, 31), L("下一頁", "Next ›")))
+        if (optionMenu == OptionMenu.None && Button(new Rect(409, 490, 92, 31), L("下一頁", "Next ›")))
             page = Math.Min(LastPage, page + 1);
     }
+
+    private void DrawResultMetric(Rect row, CatalogItem item)
+    {
+        var metricRect = new Rect(row.xMax - 149, row.y, 140, row.height);
+        var facts = item.Filters?.Food;
+        if (category == Category.Food && facts is { } food)
+        {
+            string calories = food.Calories is float value ? $"{value:0} kcal" : "— kcal";
+            if (food.MinimumCalories is float min && food.MaximumCalories is float max && max - min >= 1f)
+                calories = $"{min:0}–{max:0} kcal";
+
+            ItemFacet origin = food.IsNatural ? ItemFacet.Natural : food.IsPackaged ? ItemFacet.Packaged : ItemFacet.Prepared;
+            Label(new Rect(metricRect.x, row.y + 1, metricRect.width, 18), calories, buttonStyle, Accent);
+            string detail = sort is SortOrder.WeightHigh or SortOrder.WeightLow
+                ? FormatWeight(item) : FilterName(origin, true);
+            Label(new Rect(metricRect.x, row.y + 18, metricRect.width, 15), detail, buttonStyle, Muted);
+            return;
+        }
+
+        if (sort is SortOrder.WeightHigh or SortOrder.WeightLow)
+        {
+            Label(metricRect, FormatWeight(item), buttonStyle, Accent);
+            return;
+        }
+        if (category == Category.Food)
+        {
+            Label(metricRect, "— kcal", buttonStyle, Muted);
+            return;
+        }
+        var (primaryChinese, primaryEnglish) = CategoryNames(item.Primary);
+        Label(metricRect, L(primaryChinese, primaryEnglish), buttonStyle, Accent);
+    }
+
+    private static string FormatWeight(CatalogItem item) =>
+        item.WeightKg is float weight && float.IsFinite(weight) ? $"{weight:0.##} kg" : "— kg";
+
+    private void ToggleOptions(OptionMenu next)
+    {
+        optionMenu = optionMenu == next ? OptionMenu.None : next;
+        SearchFocused = false;
+    }
+
+    private void DismissOptionMenuOnOutsideClick()
+    {
+        var current = Event.current;
+        if (optionMenu == OptionMenu.None || current.type != EventType.MouseDown)
+            return;
+        if (GetOptionMenuArea().Contains(current.mousePosition) || FilterButton.Contains(current.mousePosition) ||
+            SortButton.Contains(current.mousePosition))
+            return;
+
+        optionMenu = OptionMenu.None;
+        current.Use();
+    }
+
+    private Rect GetOptionMenuArea()
+    {
+        bool filter = optionMenu == OptionMenu.Filter;
+        var anchor = filter ? FilterButton : SortButton;
+        int rows = filter ? 1 + ItemFilters.For(category).Count + (category == Category.All ? 0 : 1)
+            : category == Category.Food ? 5 : 3;
+        return new Rect(anchor.x, anchor.yMax + 4f, anchor.width, rows * 26f + 8f);
+    }
+
+    private void DrawOptionMenu()
+    {
+        if (optionMenu == OptionMenu.None)
+            return;
+        var area = GetOptionMenuArea();
+        Paint(area, Line);
+        Paint(new Rect(area.x + 1, area.y + 1, area.width - 2, area.height - 2), Background);
+        if (optionMenu == OptionMenu.Filter)
+        {
+            int row = 0;
+            DrawFilterChoice(area, row++, ItemFacet.All);
+            foreach (var choice in ItemFilters.For(category))
+                DrawFilterChoice(area, row++, choice.Facet);
+            if (category != Category.All)
+                DrawFilterChoice(area, row, ItemFacet.Other);
+        }
+        else
+        {
+            int row = 0;
+            DrawSortChoice(area, row++, SortOrder.Name);
+            if (category == Category.Food)
+            {
+                DrawSortChoice(area, row++, SortOrder.CaloriesHigh);
+                DrawSortChoice(area, row++, SortOrder.CaloriesLow);
+            }
+            DrawSortChoice(area, row++, SortOrder.WeightHigh);
+            DrawSortChoice(area, row, SortOrder.WeightLow);
+        }
+    }
+
+    private void DrawFilterChoice(Rect area, int row, ItemFacet choice)
+    {
+        if (Button(OptionRow(area, row), FilterName(choice), activeFilter == choice, listStyle))
+        {
+            activeFilter = choice;
+            ApplyOptions();
+        }
+    }
+
+    private void DrawSortChoice(Rect area, int row, SortOrder choice)
+    {
+        if (Button(OptionRow(area, row), SortName(choice), sort == choice, listStyle))
+        {
+            sort = choice;
+            ApplyOptions();
+        }
+    }
+
+    private void ApplyOptions()
+    {
+        optionMenu = OptionMenu.None;
+        page = 0;
+        RefreshResults();
+    }
+
+    private static Rect OptionRow(Rect area, int row) => new(area.x + 4, area.y + 4 + row * 26, area.width - 8, 25);
+
+    private string FilterName(ItemFacet facet, bool shortLabel = false)
+    {
+        if (facet == ItemFacet.All)
+            return L("全部", "All");
+        if (facet == ItemFacet.Other)
+            return L("其他／未分類", "Other / uncategorized");
+        if (shortLabel && facet == ItemFacet.Prepared)
+            return L("非包裝加工", "Prepared");
+        foreach (var option in ItemFilters.For(category))
+        {
+            if (option.Facet == facet)
+                return L(option.Chinese, option.English);
+        }
+        return "";
+    }
+
+    private string SortName(SortOrder order) => order switch
+    {
+        SortOrder.CaloriesHigh => L("卡路里 · 高到低", "Calories · high to low"),
+        SortOrder.CaloriesLow => L("卡路里 · 低到高", "Calories · low to high"),
+        SortOrder.WeightHigh => L("重量 · 重到輕", "Weight · heavy to light"),
+        SortOrder.WeightLow => L("重量 · 輕到重", "Weight · light to heavy"),
+        _ => L("依名稱排序", "Sort by name")
+    };
 
     private string EditSearch(Rect rect)
     {
@@ -376,17 +552,12 @@ internal sealed class SpawnerView
         string query = search.Trim();
         results.Clear();
         results.AddRange(catalog.Items.Where(item =>
-            (category == Category.All || item.Primary == category || item.Detail == category ||
-                (category == Category.Unique && item.IsUnique)) &&
+            item.AppearsIn(category) && ItemFilters.Matches(item, category, activeFilter) &&
             (query.Length == 0 || item.Key.Contains(query, StringComparison.OrdinalIgnoreCase) ||
                 item.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
                 item.EnglishName.Contains(query, StringComparison.OrdinalIgnoreCase) ||
                 item.SearchAliases.Contains(query, StringComparison.OrdinalIgnoreCase))));
-        results.Sort((left, right) =>
-        {
-            int compared = StringComparer.OrdinalIgnoreCase.Compare(left.Name, right.Name);
-            return compared == 0 ? StringComparer.OrdinalIgnoreCase.Compare(left.Key, right.Key) : compared;
-        });
+        results.Sort(CompareResults);
 
         if (results.Count == 0 && catalog.IsReady && category == Category.All && ItemCatalog.IsGearKey(query) &&
             !catalog.TryFind(query, out _))
@@ -396,6 +567,30 @@ internal sealed class SpawnerView
         if (selection != null)
             selection = results.Find(item => item.Key == selection.Key);
         page = Math.Min(page, LastPage);
+    }
+
+    private int CompareResults(CatalogItem left, CatalogItem right)
+    {
+        int comparison = sort switch
+        {
+            SortOrder.CaloriesHigh => CompareNumber(left.Filters?.Food?.Calories, right.Filters?.Food?.Calories, true),
+            SortOrder.CaloriesLow => CompareNumber(left.Filters?.Food?.Calories, right.Filters?.Food?.Calories, false),
+            SortOrder.WeightHigh => CompareNumber(left.WeightKg, right.WeightKg, true),
+            SortOrder.WeightLow => CompareNumber(left.WeightKg, right.WeightKg, false),
+            _ => 0
+        };
+        if (comparison == 0)
+            comparison = StringComparer.OrdinalIgnoreCase.Compare(left.Name, right.Name);
+        return comparison == 0 ? StringComparer.OrdinalIgnoreCase.Compare(left.Key, right.Key) : comparison;
+    }
+
+    private static int CompareNumber(float? left, float? right, bool descending)
+    {
+        if (left is not float a || !float.IsFinite(a))
+            return right is float b && float.IsFinite(b) ? 1 : 0;
+        if (right is not float other || !float.IsFinite(other))
+            return -1;
+        return descending ? other.CompareTo(a) : a.CompareTo(other);
     }
 
     private int LastPage => Math.Max(0, (results.Count - 1) / PageSize);
