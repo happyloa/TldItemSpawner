@@ -8,10 +8,10 @@
       "name": "TldItemSpawner",
       "displayName": "Item Spawner",
       "type": "mod",
-      "version": "1.4.1",
+      "version": "1.5.0",
       "released": "2026-12-01",
       "updated": "2026-12-02",
-      "downloadURL": "https://github.com/happyloa/TldItemSpawner/releases/download/v1.4.1/TldItemSpawner.dll",
+      "downloadURL": "https://github.com/happyloa/TldItemSpawner/releases/download/v1.5.0/TldItemSpawner.dll",
       "modURL": "https://github.com/happyloa/TldItemSpawner",
       "description": "Press P in Survival Mode to browse, preview, and place gear and decorations. Includes item source labels, undo, custom set import and export, category filters, and 19 interface languages.",
       "tags": "spawn, items, gear, inventory, decorations, cheat",
@@ -23,7 +23,7 @@
       "status": {
         "working": true,
         "beta": false,
-        "patchnotes": "Set import and export now use a file chooser for the JSON file or save location.",
+        "patchnotes": "Added editable quantity. Fixed profile save failures, unsaved set edits, late-loading decorations, native macOS source paths, and inconsistent calorie displays.",
         "notes": "",
         "issues": ""
       },

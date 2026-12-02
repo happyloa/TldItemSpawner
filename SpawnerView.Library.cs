@@ -20,6 +20,7 @@ internal sealed partial class SpawnerView
     private int selectedLine = -1;
     private int setPage;
     private bool confirmDeleteSet;
+    private string? pendingDraftTarget;
     private string? setTransferNotice;
     private PendingSetFile? pendingSetFile;
     private float setFileFocusDeadline;
@@ -38,7 +39,8 @@ internal sealed partial class SpawnerView
         var task = SetFileDialog.Show(title, saved.SetFileDirectory, proposed, cancellation.Token);
         pendingSetFile = new PendingSetFile(task, cancellation, export);
         setTransferNotice = null;
-        SearchFocused = false;
+        focusedField = TextField.None;
+        pendingDraftTarget = null;
     }
 
     internal bool UpdateSetFileDialog(MelonLogger.Instance logger)
@@ -85,7 +87,9 @@ internal sealed partial class SpawnerView
         }
 
         var import = saved.ImportSets(new[] { file });
-        if (import.First != null)
+        if (import.Failed || import.Imported > 0)
+            ProfileWriteCompleted(!import.Failed);
+        if (import.First != null && !HasDraftChanges)
             LoadSet(import.First);
         setTransferNotice = import.Failed ? L("匯入失敗", "Import failed")
             : string.Format(L("匯入 {0} · 已存在 {1} · 無效 {2}", "Imported {0} · existing {1} · invalid {2}"),
@@ -123,7 +127,8 @@ internal sealed partial class SpawnerView
         sort = next == LibraryMode.Recent ? SortOrder.Recent : SortOrder.Name;
         page = 0;
         optionMenu = OptionMenu.None;
-        SearchFocused = false;
+        focusedField = TextField.None;
+        pendingDraftTarget = null;
         confirmDeleteSet = false;
         selection = null;
         preview.Clear();
@@ -162,16 +167,21 @@ internal sealed partial class SpawnerView
         Label(new Rect(862, 357, 206, 20), selection.Key, idStyle, Muted);
         Label(new Rect(862, 379, 206, 21), SourceName(selection.Source), smallStyle, Muted);
         string metric = FormatWeight(selection);
-        if (selection.Filters?.Food?.Calories is float calories)
-            metric += $" · {calories:0} kcal";
+        if (selection.Filters?.Food is { Calories: not null } food)
+            metric += $" · {FormatCalories(food)}";
         Label(new Rect(862, 400, 206, 23), metric, smallStyle, Accent);
 
         bool favorite = saved.IsFavorite(selection.Key);
         if (Button(new Rect(858, 434, 214, 33), favorite
             ? L("移除收藏", "Remove favorite") : L("加入收藏", "Add favorite"), favorite))
         {
-            saved.ToggleFavorite(selection.Key);
-            RefreshResults();
+            if (saved.ToggleFavorite(selection.Key))
+            {
+                ProfileWriteCompleted(true);
+                RefreshResults();
+            }
+            else
+                ProfileWriteCompleted(false);
         }
 
         if (mode == LibraryMode.Sets)
@@ -183,6 +193,7 @@ internal sealed partial class SpawnerView
             if (Button(new Rect(858, 474, 214, 33), L("加入套組", "Add to set")) && selection != null)
             {
                 draftLines.Add(new SpawnLine(selection.Key, quantity, condition));
+                pendingDraftTarget = null;
                 selectedLine = draftLines.Count - 1;
                 setPage = selectedLine / SetPageSize;
                 ChangeMode(LibraryMode.Sets);
@@ -215,7 +226,7 @@ internal sealed partial class SpawnerView
     {
         Label(new Rect(208, 85, 440, 24), L("自訂套組", "Saved sets"), labelStyle, Text);
         if (Button(new Rect(721, 89, 103, 25), L("新增", "New")))
-            LoadSet(null);
+            SwitchDraft(null);
 
         int count = saved.Sets.Count;
         int index = -1;
@@ -229,13 +240,22 @@ internal sealed partial class SpawnerView
         }
 
         if (count > 0 && Button(new Rect(207, 120, 40, 31), "‹"))
-            LoadSet(saved.Sets[index <= 0 ? count - 1 : index - 1]);
-        draftName = EditText(new Rect(252, 120, 518, 31), draftName, L("套組名稱", "Set name"), SavedItems.MaximumSetNameLength);
+            SwitchDraft(saved.Sets[index <= 0 ? count - 1 : index - 1]);
+        string name = EditText(TextField.SetName, new Rect(252, 120, 518, 31), draftName,
+            L("套組名稱", "Set name"), SavedItems.MaximumSetNameLength);
+        if (name != draftName)
+        {
+            draftName = name;
+            pendingDraftTarget = null;
+            confirmDeleteSet = false;
+        }
         if (count > 0 && Button(new Rect(775, 120, 49, 31), "›"))
-            LoadSet(saved.Sets[(index + 1) % count]);
-        Label(new Rect(208, 154, 618, 24), setTransferNotice ?? (
+            SwitchDraft(saved.Sets[(index + 1) % count]);
+        string? draftNotice = pendingDraftTarget != null
+            ? L("套組尚未儲存，再按一次可捨棄變更。", "Unsaved changes. Click again to discard them.") : null;
+        Label(new Rect(208, 154, 618, 24), draftNotice ?? setTransferNotice ?? (
             count == 0 ? L("尚無已儲存的套組", "No saved sets")
-                : $"{(index < 0 ? "—" : (index + 1).ToString())} / {count}"), smallStyle, Muted);
+                : $"{(index < 0 ? "—" : (index + 1).ToString())} / {count}"), smallStyle, draftNotice != null ? Warning : Muted);
 
         if (draftLines.Count == 0)
             Label(new Rect(208, 191, 617, 34), L("從物品目錄將物品加入套組。", "Add items from the catalog."), labelStyle, Muted);
@@ -253,6 +273,8 @@ internal sealed partial class SpawnerView
             if (Button(new Rect(776, y, 48, 32), "×"))
             {
                 draftLines.RemoveAt(lineIndex);
+                pendingDraftTarget = null;
+                confirmDeleteSet = false;
                 setPage = Math.Min(setPage, SetLastPage);
                 if (draftLines.Count > 0)
                     SelectSetLine(Math.Min(lineIndex, draftLines.Count - 1));
@@ -287,8 +309,11 @@ internal sealed partial class SpawnerView
             {
                 if (confirmDeleteSet)
                 {
-                    saved.DeleteSet(draftId!);
-                    LoadSet(null);
+                    bool deleted = saved.DeleteSet(draftId!);
+                    ProfileWriteCompleted(deleted);
+                    confirmDeleteSet = false;
+                    if (deleted)
+                        LoadSet(null);
                 }
                 else
                 {
@@ -306,11 +331,16 @@ internal sealed partial class SpawnerView
             GUI.enabled = enabled && !spawning && draftLines.Count > 0 && !string.IsNullOrWhiteSpace(draftName);
             if (Button(new Rect(600, 486, 224, 34), L("儲存套組", "Save set")))
             {
-                SavedSet stored = saved.SaveSet(draftId, draftName, draftLines);
-                draftId = stored.Id;
-                draftName = stored.Name;
-                confirmDeleteSet = false;
-                setTransferNotice = null;
+                var stored = saved.SaveSet(draftId, draftName, draftLines);
+                ProfileWriteCompleted(stored != null);
+                if (stored != null)
+                {
+                    draftId = stored.Id;
+                    draftName = stored.Name;
+                    confirmDeleteSet = false;
+                    pendingDraftTarget = null;
+                    setTransferNotice = null;
+                }
             }
         }
         finally
@@ -321,6 +351,28 @@ internal sealed partial class SpawnerView
 
     private int SetLastPage => Math.Max(0, (draftLines.Count - 1) / SetPageSize);
 
+    private bool HasDraftChanges
+    {
+        get
+        {
+            var stored = draftId == null ? null : saved.Sets.FirstOrDefault(set => set.Id == draftId);
+            return stored == null ? draftLines.Count > 0 || !string.IsNullOrWhiteSpace(draftName)
+                : stored.Name != draftName.Trim() || !stored.Items.SequenceEqual(draftLines);
+        }
+    }
+
+    private void SwitchDraft(SavedSet? target)
+    {
+        string targetId = target?.Id ?? "";
+        confirmDeleteSet = false;
+        if (HasDraftChanges && pendingDraftTarget != targetId)
+        {
+            pendingDraftTarget = targetId;
+            return;
+        }
+        LoadSet(target);
+    }
+
     private void LoadSet(SavedSet? set)
     {
         draftId = set?.Id;
@@ -330,8 +382,9 @@ internal sealed partial class SpawnerView
             draftLines.AddRange(set.Items);
         setPage = 0;
         confirmDeleteSet = false;
+        pendingDraftTarget = null;
         setTransferNotice = null;
-        SearchFocused = false;
+        focusedField = TextField.None;
         ClearSetSelection();
     }
 
@@ -342,7 +395,7 @@ internal sealed partial class SpawnerView
         catalog.TryFind(line.Key, out selection);
         quantity = line.Quantity;
         condition = line.Condition;
-        SearchFocused = false;
+        focusedField = TextField.None;
     }
 
     private void UpdateSetLine()
@@ -350,7 +403,12 @@ internal sealed partial class SpawnerView
         if (selectedLine >= 0 && selectedLine < draftLines.Count)
         {
             SpawnLine line = draftLines[selectedLine];
-            draftLines[selectedLine] = line with { Quantity = quantity, Condition = condition };
+            if (line.Quantity != quantity || line.Condition != condition)
+            {
+                draftLines[selectedLine] = line with { Quantity = quantity, Condition = condition };
+                pendingDraftTarget = null;
+                confirmDeleteSet = false;
+            }
         }
     }
 

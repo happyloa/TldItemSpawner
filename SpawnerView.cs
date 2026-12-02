@@ -11,6 +11,7 @@ internal sealed partial class SpawnerView
 {
     private enum OptionMenu { None, Filter, Sort }
     private enum SortOrder { Name, CaloriesHigh, CaloriesLow, WeightHigh, WeightLow, Recent }
+    private enum TextField { None, Search, SetName, Quantity }
     private const int StandardPageSize = 7;
     private const int LargeTextPageSize = 6;
     private const float Width = 1090f;
@@ -19,6 +20,7 @@ internal sealed partial class SpawnerView
     private const float CategorySectionHeight = 27f;
     private static readonly Rect FilterButton = new(207, 135, 302, 32);
     private static readonly Rect SortButton = new(517, 135, 307, 32);
+    private static readonly Rect QuantityField = new(125, 574, 48, 36);
 
     private static readonly Color Background = new(0.065f, 0.09f, 0.105f, 0.985f);
     private static readonly Color Sidebar = new(0.09f, 0.12f, 0.135f);
@@ -75,6 +77,10 @@ internal sealed partial class SpawnerView
     private SpawnerLanguage fontItemLanguage;
     private string search = "";
     private bool searchSelectAll;
+    private TextField focusedField;
+    private Rect focusedRect;
+    private string quantityInput = "";
+    private bool profileWriteFailed;
     private float categoryOffset;
     private bool draggingCategoryScrollbar;
     private float categoryDragDelta;
@@ -95,7 +101,7 @@ internal sealed partial class SpawnerView
         this.saved = saved;
         this.preview = preview;
     }
-    internal bool SearchFocused { get; private set; }
+    internal bool TextInputFocused => focusedField != TextField.None;
 
     internal void Open(SpawnerLanguage language)
     {
@@ -104,7 +110,7 @@ internal sealed partial class SpawnerView
         uiLanguage = language == SpawnerLanguage.Auto ? itemLanguage : language;
         quantity = 1;
         condition = 100;
-        SearchFocused = false;
+        focusedField = TextField.None;
         optionMenu = OptionMenu.None;
         searchSelectAll = false;
         draggingCategoryScrollbar = false;
@@ -125,11 +131,14 @@ internal sealed partial class SpawnerView
         lastUndo = result;
     }
 
+    internal void ProfileWriteCompleted(bool succeeded) => profileWriteFailed = !succeeded;
+
     internal void Close()
     {
         AbandonSetFileDialog();
         preview.Clear();
-        SearchFocused = false;
+        focusedField = TextField.None;
+        pendingDraftTarget = null;
     }
 
     internal void Draw(SpawnerSettings settings, bool spawning, Action close, Action<IReadOnlyList<SpawnLine>> spawn,
@@ -168,6 +177,10 @@ internal sealed partial class SpawnerView
             GUI.matrix = Matrix4x4.TRS(
                 new Vector3((screenWidth - Width * scale) / 2f, (screenHeight - Height * scale) / 2f, 0f),
                 Quaternion.identity, new Vector3(scale, scale, 1f));
+            var current = Event.current;
+            if (TextInputFocused && current.type == EventType.MouseDown && current.button == 0 &&
+                !focusedRect.Contains(current.mousePosition))
+                focusedField = TextField.None;
             if (mode != LibraryMode.Sets)
                 DismissOptionMenuOnOutsideClick();
             DrawHeader(settings, close);
@@ -209,6 +222,10 @@ internal sealed partial class SpawnerView
         Label(new Rect(24, 54, 385, 23), L("將選取的物品放到角色腳邊", "Place selected items at your feet"), smallStyle, Muted);
         DrawScaleControl(416, L("介面", "Panel"), settings.PanelScale, settings.AdjustPanelScale);
         DrawScaleControl(550, L("文字", "Text"), settings.TextScale, settings.AdjustTextScale);
+        if (saved.ProfileUnreadable || profileWriteFailed)
+            Label(new Rect(687, 18, 226, 48), saved.ProfileUnreadable
+                ? L("設定檔唯讀", "Profile is read-only")
+                : L("未能儲存變更", "Changes could not be saved"), smallStyle, Warning);
         string shortcut = settings.OpenKey == KeyCode.None ? "Esc" : $"{settings.OpenKey} / Esc";
         Label(new Rect(923, 26, 92, 36), shortcut, buttonStyle, Muted);
         if (Button(new Rect(1024, 26, 42, 36), "×"))
@@ -325,13 +342,13 @@ internal sealed partial class SpawnerView
             catalog.RequestDetails(category);
             RefreshResults();
         }
-        SearchFocused = false;
+        focusedField = TextField.None;
     }
 
     private void DrawResults(bool spawning)
     {
         var searchRect = new Rect(207, 93, 551, 36);
-        string input = EditText(searchRect, search, L("搜尋品名、英文名或 GEAR_ ID", "Search name or GEAR_ ID"), 90);
+        string input = EditText(TextField.Search, searchRect, search, L("搜尋品名、英文名或 GEAR_ ID", "Search name or GEAR_ ID"), 90);
         if (Button(new Rect(767, 93, 57, 36), L("清除", "Clear")))
             input = "";
         if (input != search)
@@ -377,7 +394,7 @@ internal sealed partial class SpawnerView
             if (optionMenu == OptionMenu.None && GUI.Button(row, "", buttonStyle) && !spawning)
             {
                 selection = item;
-                SearchFocused = false;
+                focusedField = TextField.None;
                 lastSummary = null;
             }
             float middle = row.height * 0.55f;
@@ -399,13 +416,9 @@ internal sealed partial class SpawnerView
         var facts = item.Filters?.Food;
         if (category == Category.Food && facts is { } food)
         {
-            string calories = food.Calories is float value ? $"{value:0} kcal" : "— kcal";
-            if (food.MinimumCalories is float min && food.MaximumCalories is float max && max - min >= 1f)
-                calories = $"{min:0}–{max:0} kcal";
-
             ItemFacet origin = food.IsNatural ? ItemFacet.Natural : food.IsPackaged ? ItemFacet.Packaged : ItemFacet.Prepared;
             float middle = row.height * 0.52f;
-            Label(new Rect(metricRect.x, row.y + 1, metricRect.width, middle - 1), calories, buttonStyle, Accent);
+            Label(new Rect(metricRect.x, row.y + 1, metricRect.width, middle - 1), FormatCalories(food), buttonStyle, Accent);
             string detail = sort is SortOrder.WeightHigh or SortOrder.WeightLow
                 ? FormatWeight(item) : FilterName(origin, true);
             Label(new Rect(metricRect.x, row.y + middle, metricRect.width, row.height - middle - 1), detail, buttonStyle, Muted);
@@ -429,10 +442,17 @@ internal sealed partial class SpawnerView
     private static string FormatWeight(CatalogItem item) =>
         item.WeightKg is float weight && float.IsFinite(weight) ? $"{weight:0.##} kg" : "— kg";
 
+    private static string FormatCalories(FoodFacts food)
+    {
+        if (food.MinimumCalories is float min && food.MaximumCalories is float max && max - min >= 1f)
+            return $"{min:0}–{max:0} kcal";
+        return food.Calories is float value ? $"{value:0} kcal" : "— kcal";
+    }
+
     private void ToggleOptions(OptionMenu next)
     {
         optionMenu = optionMenu == next ? OptionMenu.None : next;
-        SearchFocused = false;
+        focusedField = TextField.None;
     }
 
     private void DismissOptionMenuOnOutsideClick()
@@ -542,30 +562,38 @@ internal sealed partial class SpawnerView
         _ => L("依名稱排序", "Sort by name")
     };
 
-    private string EditText(Rect rect, string original, string placeholder, int limit)
+    private string EditText(TextField field, Rect rect, string original, string placeholder, int limit)
     {
         var current = Event.current;
-        if (current.type == EventType.MouseDown && current.button == 0)
+        bool numeric = field == TextField.Quantity;
+        if (GUI.enabled && current.type == EventType.MouseDown && current.button == 0 && rect.Contains(current.mousePosition))
         {
-            SearchFocused = rect.Contains(current.mousePosition);
-            searchSelectAll = false;
-            if (SearchFocused)
-                current.Use();
+            focusedField = field;
+            focusedRect = rect;
+            searchSelectAll = numeric;
+            current.Use();
         }
 
-        Paint(rect, SearchFocused ? Selected : Field);
         string value = original;
-        if (SearchFocused && current.type == EventType.KeyDown)
+        if (GUI.enabled && focusedField == field && current.type == EventType.KeyDown)
         {
-            if (current.control && current.keyCode == KeyCode.A)
+            bool shortcut = current.control || current.command;
+            if (shortcut && current.keyCode == KeyCode.A)
                 searchSelectAll = true;
-            else if (current.control && current.keyCode == KeyCode.V)
-                value = (searchSelectAll ? "" : original) + (GUIUtility.systemCopyBuffer ?? "").Split('\r', '\n')[0];
+            else if (shortcut && current.keyCode == KeyCode.V)
+            {
+                string pasted = (GUIUtility.systemCopyBuffer ?? "").Split('\r', '\n')[0];
+                if (numeric)
+                    pasted = pasted.Trim();
+                if (!numeric || (pasted.Length > 0 && pasted.All(IsQuantityDigit)))
+                    value = (searchSelectAll ? "" : original) + pasted;
+            }
             else if (current.keyCode == KeyCode.Backspace || current.keyCode == KeyCode.Delete)
                 value = searchSelectAll || original.Length == 0 ? "" : original[..^1];
             else if (current.keyCode == KeyCode.Return || current.keyCode == KeyCode.KeypadEnter || current.keyCode == KeyCode.Tab)
-                SearchFocused = false;
-            else if (!current.control && !current.alt && current.character != '\0' && !char.IsControl(current.character))
+                focusedField = TextField.None;
+            else if (!shortcut && !current.alt && current.character != '\0' && !char.IsControl(current.character) &&
+                (!numeric || IsQuantityDigit(current.character)))
                 value = (searchSelectAll ? "" : original) + current.character;
 
             if (value != original)
@@ -576,13 +604,22 @@ internal sealed partial class SpawnerView
 
         if (value.Length > limit)
             value = value[..limit];
-        var textRect = new Rect(rect.x + 10, rect.y, rect.width - 20, rect.height);
-        if (value.Length == 0 && !SearchFocused)
+        bool focused = focusedField == field;
+        Paint(rect, focused ? Selected : Field);
+        float padding = numeric ? 2 : 10;
+        var textRect = new Rect(rect.x + padding, rect.y, rect.width - padding * 2, rect.height);
+        if (value.Length == 0 && !focused)
             Label(textRect, placeholder, smallStyle, Muted);
         else
-            Label(textRect, value + (SearchFocused && !searchSelectAll ? "|" : ""), labelStyle, searchSelectAll ? Accent : Text);
+            Label(textRect, value + (focused && !searchSelectAll ? "|" : ""), numeric ? buttonStyle : labelStyle,
+                focused && searchSelectAll ? Accent : Text);
         return value;
     }
+
+    private static bool IsQuantityDigit(char value) => value is >= '0' and <= '9';
+
+    private static int ReadQuantity(string input, int previous) => int.TryParse(input, out int value)
+        ? Math.Clamp(value, 1, SavedItems.MaximumQuantity) : previous;
 
     private void DrawControls(bool spawning, Action<IReadOnlyList<SpawnLine>> spawn, bool canUndo, Action undo)
     {
@@ -597,7 +634,10 @@ internal sealed partial class SpawnerView
         Label(new Rect(21, 574, 66, 36), L("數量", "Quantity"), labelStyle, Muted);
         if (Button(new Rect(91, 574, 34, 36), "−"))
             quantity = Math.Max(1, quantity - (Event.current.shift ? 10 : 1));
-        Label(new Rect(125, 574, 48, 36), quantity.ToString(), buttonStyle, Text);
+        if (focusedField != TextField.Quantity)
+            quantityInput = quantity.ToString();
+        quantityInput = EditText(TextField.Quantity, QuantityField, quantityInput, "", 3);
+        quantity = ReadQuantity(quantityInput, quantity);
         if (Button(new Rect(173, 574, 34, 36), "+"))
             quantity = Math.Min(SavedItems.MaximumQuantity, quantity + (Event.current.shift ? 10 : 1));
         if (Button(new Rect(214, 574, 45, 36), "+10"))
@@ -617,20 +657,18 @@ internal sealed partial class SpawnerView
             Label(new Rect(370, 574, 177, 36), L("不適用", "Unavailable"), labelStyle, Muted);
         }
 
+        if (mode == LibraryMode.Sets)
+            UpdateSetLine();
+
         bool priorEnabled = GUI.enabled;
-        GUI.enabled = priorEnabled && !spawning && (mode == LibraryMode.Sets ? selectedLine >= 0 : selection != null);
+        GUI.enabled = priorEnabled && !spawning && selection != null;
         try
         {
-            string action = mode == LibraryMode.Sets ? L("更新項目", "Update entry") : L("生成到腳邊", "Spawn at feet");
-            if (Button(new Rect(664, 572, 160, 40), action, true))
+            if (mode != LibraryMode.Sets && Button(new Rect(664, 572, 160, 40), L("生成到腳邊", "Spawn at feet"), true) &&
+                selection != null)
             {
-                if (mode == LibraryMode.Sets)
-                    UpdateSetLine();
-                else if (selection != null)
-                {
-                    lastSummary = null;
-                    spawn(new[] { new SpawnLine(selection.Key, quantity, condition) });
-                }
+                lastSummary = null;
+                spawn(new[] { new SpawnLine(selection.Key, quantity, condition) });
             }
         }
         finally
@@ -669,7 +707,9 @@ internal sealed partial class SpawnerView
             mode == LibraryMode.Catalog && catalog.TryResolveSpawn(query, out var typed) && typed != null)
             results.Add(typed);
 
-        if (selection != null && mode != LibraryMode.Sets)
+        if (mode == LibraryMode.Sets && selectedLine >= 0 && selectedLine < draftLines.Count)
+            catalog.TryFind(draftLines[selectedLine].Key, out selection);
+        else if (selection != null)
             selection = results.Find(item => item.Key == selection.Key);
         page = Math.Min(page, LastPage);
     }

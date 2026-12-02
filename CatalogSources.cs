@@ -16,10 +16,11 @@ internal sealed class CatalogSources
     private readonly Dictionary<string, ItemSource> content = new(StringComparer.OrdinalIgnoreCase);
     private Il2CppSystem.Collections.Generic.List<IResourceLocation>? locations;
 
-    internal CatalogSources(string gameRoot, MelonLogger.Instance logger)
+    internal CatalogSources(string gameRoot, string streamingAssetsPath, MelonLogger.Instance logger)
     {
-        Read(Path.Combine(gameRoot, "tld_Data", "StreamingAssets", "aa", "catalog.json"), ItemSource.BaseGame, logger);
+        Read(Path.Combine(streamingAssetsPath, "aa", "catalog.json"), ItemSource.BaseGame, logger);
         Read(Path.Combine(gameRoot, "tld_dlc", "TFTFT", "DLC01.json"), ItemSource.Tales, logger);
+        Read(Path.Combine(streamingAssetsPath, "aa_ep5", "catalog.json"), ItemSource.Story, logger);
         Read(Path.Combine(gameRoot, "tld_dlc", "episode5", "tld_Data", "StreamingAssets", "aa_ep5", "catalog.json"),
             ItemSource.Story, logger);
     }

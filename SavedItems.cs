@@ -24,7 +24,7 @@ internal sealed class SavedItems
     private readonly string path;
     private readonly string legacyTransferPath;
     private readonly MelonLogger.Instance logger;
-    private readonly SavedData data;
+    private SavedData data;
 
     internal SavedItems(string path, MelonLogger.Instance logger)
     {
@@ -35,54 +35,56 @@ internal sealed class SavedItems
     }
 
     internal int Revision { get; private set; }
-    internal IReadOnlyList<string> Recent => data.Recent;
     internal IReadOnlyList<SavedSet> Sets => data.Sets;
+    internal bool ProfileUnreadable { get; private set; }
     internal string SetFileDirectory => Directory.Exists(legacyTransferPath) ? legacyTransferPath : Path.GetDirectoryName(path)!;
     internal bool IsFavorite(string key) => data.Favorites.Contains(key, Keys);
     internal int RecentRank(string key) => data.Recent.FindIndex(value => Keys.Equals(value, key));
 
-    internal void ToggleFavorite(string key)
+    internal bool ToggleFavorite(string key)
     {
-        int index = data.Favorites.FindIndex(value => Keys.Equals(value, key));
+        var favorites = data.Favorites.ToList();
+        int index = favorites.FindIndex(value => Keys.Equals(value, key));
         if (index == -1)
-            data.Favorites.Add(key);
+            favorites.Add(key);
         else
-            data.Favorites.RemoveAt(index);
-        Save();
+            favorites.RemoveAt(index);
+        return TrySave(data with { Favorites = favorites });
     }
 
-    internal void RecordRecent(IEnumerable<string> keys)
+    internal bool RecordRecent(IEnumerable<string> keys)
     {
+        var recent = data.Recent.ToList();
         bool changed = false;
         foreach (string key in keys)
         {
-            data.Recent.RemoveAll(value => Keys.Equals(value, key));
-            data.Recent.Insert(0, key);
+            recent.RemoveAll(value => Keys.Equals(value, key));
+            recent.Insert(0, key);
             changed = true;
         }
         if (!changed)
-            return;
-        if (data.Recent.Count > RecentLimit)
-            data.Recent.RemoveRange(RecentLimit, data.Recent.Count - RecentLimit);
-        Save();
+            return true;
+        if (recent.Count > RecentLimit)
+            recent.RemoveRange(RecentLimit, recent.Count - RecentLimit);
+        return TrySave(data with { Recent = recent });
     }
 
-    internal SavedSet SaveSet(string? id, string name, IEnumerable<SpawnLine> items)
+    internal SavedSet? SaveSet(string? id, string name, IEnumerable<SpawnLine> items)
     {
         var set = new SavedSet(id ?? Guid.NewGuid().ToString("N"), name.Trim(), items.Take(MaximumSetLines).ToList());
-        int index = data.Sets.FindIndex(value => value.Id == set.Id);
+        var sets = data.Sets.ToList();
+        int index = sets.FindIndex(value => value.Id == set.Id);
         if (index == -1)
-            data.Sets.Add(set);
+            sets.Add(set);
         else
-            data.Sets[index] = set;
-        Save();
-        return set;
+            sets[index] = set;
+        return TrySave(data with { Sets = sets }) ? set : null;
     }
 
-    internal void DeleteSet(string id)
+    internal bool DeleteSet(string id)
     {
-        if (data.Sets.RemoveAll(set => set.Id == id) > 0)
-            Save();
+        var sets = data.Sets.Where(set => set.Id != id).ToList();
+        return sets.Count == data.Sets.Count || TrySave(data with { Sets = sets });
     }
 
     internal static string SuggestedExportName(SavedSet set)
@@ -153,18 +155,8 @@ internal sealed class SavedItems
                 additions.Add(new SavedSet(Guid.NewGuid().ToString("N"), name, lines));
             }
 
-            if (additions.Count > 0)
-            {
-                int start = data.Sets.Count;
-                data.Sets.AddRange(additions);
-                try { WriteJson(path, data); }
-                catch
-                {
-                    data.Sets.RemoveRange(start, additions.Count);
-                    throw;
-                }
-                Revision++;
-            }
+            if (additions.Count > 0 && !TrySave(data with { Sets = data.Sets.Concat(additions).ToList() }))
+                return new SetImportResult(null, 0, present, invalid, true);
             return new SetImportResult(additions.FirstOrDefault(), additions.Count, present, invalid, false);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
@@ -182,9 +174,8 @@ internal sealed class SavedItems
     {
         try
         {
-            if (!File.Exists(path))
-                return new SavedData();
-            var loaded = JsonSerializer.Deserialize<SavedData>(File.ReadAllText(path)) ?? new SavedData();
+            using var reader = File.OpenText(path);
+            var loaded = JsonSerializer.Deserialize<SavedData>(reader.ReadToEnd()) ?? throw new JsonException("The profile is empty.");
             loaded.Favorites = CleanKeys(loaded.Favorites).ToList();
             loaded.Recent = CleanKeys(loaded.Recent).Take(RecentLimit).ToList();
             loaded.Sets = (loaded.Sets ?? new()).Where(set => set != null &&
@@ -200,8 +191,11 @@ internal sealed class SavedItems
                 }).ToList();
             return loaded;
         }
+        catch (FileNotFoundException) { return new SavedData(); }
+        catch (DirectoryNotFoundException) { return new SavedData(); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
         {
+            ProfileUnreadable = true;
             logger.Warning($"Could not read saved Item Spawner lists: {error.Message}");
             return new SavedData();
         }
@@ -210,26 +204,34 @@ internal sealed class SavedItems
     private static IEnumerable<string> CleanKeys(List<string>? source) =>
         (source ?? new()).Where(key => !string.IsNullOrWhiteSpace(key)).Distinct(Keys);
 
-    private void Save()
+    private bool TrySave(SavedData next)
     {
-        Revision++;
+        if (ProfileUnreadable)
+            return false;
         try
         {
-            WriteJson(path, data);
+            WriteJson(path, next);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
             logger.Warning($"Could not save Item Spawner lists: {error.Message}");
+            return false;
         }
+        data = next;
+        Revision++;
+        return true;
     }
 
     private static void WriteJson<T>(string file, T value, JsonSerializerOptions? options = null, bool overwrite = true)
     {
-        string temporary = file + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        string temporary = Path.Combine(Path.GetDirectoryName(file)!, $".tldis-{Guid.NewGuid():N}.tmp");
         try
         {
             using (var stream = File.Open(temporary, FileMode.CreateNew, FileAccess.Write))
+            {
                 JsonSerializer.Serialize(stream, value, options);
+                stream.Flush(flushToDisk: true);
+            }
             File.Move(temporary, file, overwrite);
         }
         finally
@@ -241,7 +243,7 @@ internal sealed class SavedItems
 
     private sealed record TransferSet(string Format, int Version, string Name, List<SpawnLine> Items);
 
-    private sealed class SavedData
+    private sealed record SavedData
     {
         public SavedData() { }
         public List<string> Favorites { get; set; } = new();

@@ -13,7 +13,7 @@ using UnityEngine.AddressableAssets;
 using GameInput = Il2Cpp.InputManager;
 using UnityObject = UnityEngine.Object;
 
-[assembly: MelonInfo(typeof(TldItemSpawner.ItemSpawnerMod), "Item Spawner", "1.4.1", "happyloa")]
+[assembly: MelonInfo(typeof(TldItemSpawner.ItemSpawnerMod), "Item Spawner", "1.5.0", "happyloa")]
 [assembly: MelonGame("Hinterland", "TheLongDark")]
 
 namespace TldItemSpawner;
@@ -163,7 +163,7 @@ public sealed class ItemSpawnerMod : MelonMod
             return;
 
         if (!Application.isFocused || Input.GetKeyDown(KeyCode.Escape) ||
-            (!view.SearchFocused && settings.OpenKey != KeyCode.None && Input.GetKeyDown(settings.OpenKey)) ||
+            (!view.TextInputFocused && settings.OpenKey != KeyCode.None && Input.GetKeyDown(settings.OpenKey)) ||
             player.GetControlMode() != PlayerControlMode.Locked || InterfaceManager.IsPanelLoadingEnabledOrLoading() ||
             GameInput.m_CurrentContext != context)
         {
@@ -285,7 +285,8 @@ public sealed class ItemSpawnerMod : MelonMod
         request = null;
         if (interrupted && job.Index < job.Lines.Length && job.LinePlaced > 0)
             FinishLine(job, job.Lines[job.Index]);
-        saved.RecordRecent(job.Recent);
+        if (job.Recent.Count > 0)
+            view.ProfileWriteCompleted(saved.RecordRecent(job.Recent));
         int remaining = job.Requested - job.Placed;
         undo.Remember(job.Objects);
         view.SpawnFinished(new SpawnSummary(job.Placed, job.Requested, remaining, interrupted, job.Objects.Count));

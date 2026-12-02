@@ -6,7 +6,9 @@ The panel automatically scales with the game resolution. The **Panel −/+** and
 
 Select an item to preview its original in-game icon, see its content source, and add it to **Favorites**. Source labels identify the base game, Tales DLC, story content, and other mods when the loaded assets identify their origin. **Recent** lists the latest items you placed. Both are stored together with your saved sets in `UserData/TldItemSpawner.lists.json`.
 
-To make a set, select an item and its quantity and condition, then select **Add to set**. Return to **Catalog** to add more items. Give the set a name and select **Save set** to reuse it later. In **Sets**, you can edit or remove individual entries, switch between saved sets, and select **Spawn set** to place the full list.
+Click the quantity to type or paste a value from 1 to 100, or use the quantity buttons.
+
+To make a set, select an item and its quantity and condition, then select **Add to set**. Return to **Catalog** to add more items. Give the set a name and select **Save set** to reuse it later. In **Sets**, edits to an item's quantity or condition apply to the current draft immediately. Save the set to keep the changes, or select **Spawn set** to place the current draft. Switching away from an unsaved draft asks for a second click to discard it.
 
 Select a saved set and click **Export set** to choose a folder and filename for its JSON file. Click **Import sets** to choose a JSON file. You can select files exported by older versions from `UserData/TldItemSpawner.Sets`. Import skips an identical set and adds a different set alongside your existing ones.
 
@@ -32,7 +34,9 @@ Install [MelonLoader](https://github.com/LavaGang/MelonLoader), [ModSettings](ht
 
 選取物品會顯示原版圖示和物品來源，也可以**加入收藏**。可確認來源時，會標出遊戲本體、遠境故事 DLC、故事模式或其他模組。**最近生成**會保留最近放置過的物品。收藏、最近生成和已儲存的套組都存在 `UserData/TldItemSpawner.lists.json`。
 
-要做套組時，先選好物品、數量與狀況，再按**加入套組**。可回到**目錄**繼續加入其他物品，最後替套組命名並按**儲存套組**。在**套組**頁可以修改或移除單項、切換已儲存的套組，或一次生成整套。
+點數量欄可以直接輸入或貼上 1 到 100，也可以繼續用數量按鈕調整。
+
+要做套組時，先選好物品、數量與狀況，再按**加入套組**。可回到**目錄**繼續加入其他物品，最後替套組命名並按**儲存套組**。在**套組**頁改數量或狀況會立即更新草稿。按**儲存套組**即可保留變更，也可以按**生成整個套組**直接生成草稿裡的物品。切換時若有未儲存的草稿，介面會提示再按一次才捨棄。
 
 選擇已儲存的套組後，按**匯出套組**即可選擇 JSON 的儲存位置與檔名。按**匯入套組**可選取一個 JSON 檔，舊版存在 `UserData/TldItemSpawner.Sets` 的檔案也可選取。匯入會略過已有的相同套組，內容不同的套組會各自保留。
 

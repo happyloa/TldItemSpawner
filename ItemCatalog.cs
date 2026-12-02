@@ -73,9 +73,7 @@ internal sealed class ItemCatalog
     private readonly List<AsyncOperationHandle<GearItemData>> loading = new();
     private readonly List<(string Key, string AssetKey, PrefabWork Work, AsyncOperationHandle<GameObject> Handle)> loadingPrefabs = new();
     private readonly Dictionary<string, CatalogItem> items = new(StringComparer.OrdinalIgnoreCase);
-    private readonly HashSet<string> seenLocations = new(StringComparer.OrdinalIgnoreCase);
-    private readonly HashSet<string> seenDecor = new(StringComparer.OrdinalIgnoreCase);
-    private readonly HashSet<string> seenGearPrefabs = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> unavailableDecor = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> requestedDetailItems = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> loadingDetailItems = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<Category> requestedCategories = new();
@@ -83,6 +81,7 @@ internal sealed class ItemCatalog
     private int detailFailures;
     private int missingPrefabReferences;
     private string? language;
+    private List<IntPtr> resourceLocators = new();
     private bool scanned;
     private bool hadPendingBaseWork;
     private bool hadPendingDetailWork;
@@ -90,7 +89,7 @@ internal sealed class ItemCatalog
     internal ItemCatalog(MelonLogger.Instance logger)
     {
         this.logger = logger;
-        sources = new CatalogSources(MelonEnvironment.GameRootDirectory, logger);
+        sources = new CatalogSources(MelonEnvironment.GameRootDirectory, Application.streamingAssetsPath, logger);
     }
     internal IEnumerable<CatalogItem> Items => items.Values;
     internal int Count => items.Count;
@@ -101,21 +100,35 @@ internal sealed class ItemCatalog
     internal void Scan()
     {
         string currentLanguage = Localization.Language ?? "";
-        if (language != currentLanguage)
+        var currentLocators = new List<IntPtr>();
+        var locators = Addressables.ResourceLocators.GetEnumerator();
+        try
         {
-            Cancel();
-            items.Clear();
-            seenLocations.Clear();
-            seenDecor.Clear();
-            seenGearPrefabs.Clear();
-            requestedDetailItems.Clear();
-            failures = 0;
-            detailFailures = 0;
-            missingPrefabReferences = 0;
-            Revision++;
-            language = currentLanguage;
+            var iterator = locators.Cast<Il2CppSystem.Collections.IEnumerator>();
+            while (iterator.MoveNext())
+                currentLocators.Add(locators.Current.Pointer);
+        }
+        finally
+        {
+            locators.TryCast<Il2CppSystem.IDisposable>()?.Dispose();
+        }
+        if (scanned && language == currentLanguage && resourceLocators.SequenceEqual(currentLocators))
+        {
+            RetryUnavailableDecor();
+            return;
         }
 
+        Cancel();
+        items.Clear();
+        requestedDetailItems.Clear();
+        failures = 0;
+        detailFailures = 0;
+        missingPrefabReferences = 0;
+        Revision++;
+        language = currentLanguage;
+        resourceLocators = currentLocators;
+
+        var seenLocations = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var locations = new Il2CppSystem.Collections.Generic.List<IResourceLocation>();
         AssetHelper.FindAllAssetLocations(Il2CppType.Of<GearItemData>(), locations);
         for (int i = 0; i < locations.Count; i++)
@@ -124,6 +137,7 @@ internal sealed class ItemCatalog
             if (seenLocations.Add(location.PrimaryKey))
                 pending.Enqueue(location);
         }
+        var seenGearPrefabs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var prefabs = new Il2CppSystem.Collections.Generic.List<IResourceLocation>();
         AssetHelper.FindAllAssetLocations(Il2CppType.Of<GameObject>(), prefabs);
         for (int i = 0; i < prefabs.Count; i++)
@@ -141,6 +155,7 @@ internal sealed class ItemCatalog
             var references = decorList?.m_DecorationPrefabs;
             if (references != null)
             {
+                var seenDecor = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 for (int i = 0; i < references.Count; i++)
                 {
                     var reference = references[i];
@@ -149,7 +164,7 @@ internal sealed class ItemCatalog
                         if (AssetHelper.ValidateKey<GameObject>(reference.AssetGUID))
                             pendingDecor.Enqueue(reference.AssetGUID);
                         else
-                            missingPrefabReferences++;
+                            unavailableDecor.Add(reference.AssetGUID);
                     }
                 }
             }
@@ -160,6 +175,20 @@ internal sealed class ItemCatalog
         }
         scanned = true;
         hadPendingBaseWork |= !IsReady;
+    }
+
+    private void RetryUnavailableDecor()
+    {
+        if (unavailableDecor.Count == 0)
+            return;
+        foreach (string guid in unavailableDecor.ToArray())
+        {
+            if (!AssetHelper.ValidateKey<GameObject>(guid))
+                continue;
+            unavailableDecor.Remove(guid);
+            pendingDecor.Enqueue(guid);
+            hadPendingBaseWork = true;
+        }
     }
 
     internal void RequestDetails(Category category)
@@ -216,37 +245,36 @@ internal sealed class ItemCatalog
                 loadingDetailItems.Remove(key);
             try
             {
-                if (handle.Status == AsyncOperationStatus.Succeeded && handle.Result != null)
+                if (handle.Status != AsyncOperationStatus.Succeeded || handle.Result == null)
+                    throw new InvalidOperationException($"Asset unavailable: {key}");
+                if (work == PrefabWork.Decoration)
                 {
-                    if (work == PrefabWork.Decoration)
-                    {
-                        var decor = handle.Result.GetComponent<DecorationItem>();
-                        if (decor != null)
-                            AddDecor(assetKey, handle.Result.name, decor);
-                    }
-                    else if (work == PrefabWork.ExtraGear)
-                    {
-                        var gear = handle.Result.GetComponent<GearItem>();
-                        if (gear != null)
-                            AddPrefab(key, assetKey, gear);
-                    }
-                    else if (items.TryGetValue(key, out var item))
-                    {
-                        items[key] = item with { Filters = ItemFilters.Read(item, handle.Result) };
-                        Revision++;
-                    }
+                    var decor = handle.Result.GetComponent<DecorationItem>();
+                    if (decor != null)
+                        AddDecor(assetKey, handle.Result.name, decor);
                 }
-                else if (work == PrefabWork.FilterDetails)
-                    LogDetailFailure(key);
-                else
-                    LogCatalogFailure(new InvalidOperationException($"Asset unavailable: {key}"));
+                else if (work == PrefabWork.ExtraGear)
+                {
+                    var gear = handle.Result.GetComponent<GearItem>();
+                    if (gear != null)
+                        AddPrefab(key, assetKey, gear);
+                }
+                else if (items.TryGetValue(key, out var item))
+                {
+                    items[key] = item with { Filters = ItemFilters.Read(item, handle.Result) };
+                    Revision++;
+                }
             }
             catch (Exception error)
             {
                 if (work == PrefabWork.FilterDetails)
                     LogDetailFailure(key, error.Message);
                 else
+                {
+                    if (work == PrefabWork.Decoration)
+                        unavailableDecor.Add(assetKey);
                     LogCatalogFailure(error);
+                }
             }
             finally
             {
@@ -285,7 +313,17 @@ internal sealed class ItemCatalog
                             Addressables.LoadAssetAsync<GameObject>(prefab.Location)));
                 }
                 else if (pendingDecor.TryDequeue(out var guid))
-                    loadingPrefabs.Add((guid, guid, PrefabWork.Decoration, Addressables.LoadAssetAsync<GameObject>((Il2CppSystem.Object)guid)));
+                {
+                    try
+                    {
+                        loadingPrefabs.Add((guid, guid, PrefabWork.Decoration, Addressables.LoadAssetAsync<GameObject>((Il2CppSystem.Object)guid)));
+                    }
+                    catch
+                    {
+                        unavailableDecor.Add(guid);
+                        throw;
+                    }
+                }
                 else
                     break;
             }
@@ -301,7 +339,7 @@ internal sealed class ItemCatalog
             int decorations = items.Values.Count(item => item.Primary == Category.Decor);
             int recipes = items.Values.Count(item => item.Key.StartsWith("GEAR_RecipeCard", StringComparison.OrdinalIgnoreCase));
             logger.Msg($"Catalog ready: {Count - decorations} gear items, {decorations} decorations, " +
-                $"{missingPrefabReferences} references outside the mounted catalogs, {failures} load failures. " +
+                $"{missingPrefabReferences + unavailableDecor.Count} unavailable prefab references, {failures} load failures. " +
                 $"Unique item checks: camera={items.ContainsKey("GEAR_Camera")}, recipe cards={recipes}, " +
                 $"technical backpack={items.ContainsKey("GEAR_TechnicalBackpack")}, rifle holster={items.ContainsKey("GEAR_RifleScabbardA")}.");
         }
@@ -330,6 +368,7 @@ internal sealed class ItemCatalog
         }
         loadingPrefabs.Clear();
         pendingDecor.Clear();
+        unavailableDecor.Clear();
         pendingGearPrefabs.Clear();
         pendingDetails.Clear();
         loadingDetailItems.Clear();
