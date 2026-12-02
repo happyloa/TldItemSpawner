@@ -86,14 +86,16 @@ internal sealed partial class SpawnerView
             return;
         }
 
-        var import = saved.ImportSets(new[] { file });
-        if (import.Failed || import.Imported > 0)
-            ProfileWriteCompleted(!import.Failed);
-        if (import.First != null && !HasDraftChanges)
-            LoadSet(import.First);
-        setTransferNotice = import.Failed ? L("匯入失敗", "Import failed")
+        var import = saved.ImportSet(file);
+        if (import.Status is SetImportStatus.Imported or SetImportStatus.SaveFailed)
+            ProfileWriteCompleted(import.Status == SetImportStatus.Imported);
+        if (import.Set != null && !HasDraftChanges)
+            LoadSet(import.Set);
+        setTransferNotice = import.Status == SetImportStatus.SaveFailed ? L("匯入失敗", "Import failed")
             : string.Format(L("匯入 {0} · 已存在 {1} · 無效 {2}", "Imported {0} · existing {1} · invalid {2}"),
-                import.Imported, import.AlreadyPresent, import.Invalid);
+                import.Status == SetImportStatus.Imported ? 1 : 0,
+                import.Status == SetImportStatus.AlreadyPresent ? 1 : 0,
+                import.Status == SetImportStatus.Invalid ? 1 : 0);
     }
 
     private void AbandonSetFileDialog()
@@ -290,6 +292,11 @@ internal sealed partial class SpawnerView
         if (Button(new Rect(394, 445, 82, 29), "›"))
             setPage = Math.Min(SetLastPage, setPage + 1);
 
+        bool waitingForItems = catalog.HasPendingSpawnItems(draftLines);
+        if (waitingForItems)
+            Label(new Rect(208, 519, 617, 18), string.Format(
+                L("載入物品中… 已找到 {0} 項", "Loading items… {0} found"), catalog.Count), smallStyle, Warning);
+
         bool enabled = GUI.enabled;
         try
         {
@@ -321,7 +328,7 @@ internal sealed partial class SpawnerView
                 }
             }
 
-            GUI.enabled = enabled && !spawning && draftLines.Count > 0;
+            GUI.enabled = enabled && !spawning && draftLines.Count > 0 && !waitingForItems;
             if (Button(new Rect(396, 486, 198, 34), L("生成整個套組", "Spawn set"), true))
             {
                 lastSummary = null;

@@ -380,6 +380,9 @@ internal sealed class ItemCatalog
 
     internal bool TryFind(string key, out CatalogItem? item) => items.TryGetValue(key, out item);
 
+    internal bool HasPendingSpawnItems(IReadOnlyList<SpawnLine> lines) =>
+        !IsReady && lines.Any(line => !TryResolveSpawn(line.Key, out _));
+
     internal bool TryResolveSpawn(string key, out CatalogItem? item)
     {
         if (TryFind(key, out item))

@@ -13,7 +13,7 @@ using UnityEngine.AddressableAssets;
 using GameInput = Il2Cpp.InputManager;
 using UnityObject = UnityEngine.Object;
 
-[assembly: MelonInfo(typeof(TldItemSpawner.ItemSpawnerMod), "Item Spawner", "1.5.0", "happyloa")]
+[assembly: MelonInfo(typeof(TldItemSpawner.ItemSpawnerMod), "Item Spawner", "1.5.1", "happyloa")]
 [assembly: MelonGame("Hinterland", "TheLongDark")]
 
 namespace TldItemSpawner;
@@ -196,9 +196,30 @@ public sealed class ItemSpawnerMod : MelonMod
         closeRequested = false;
         undoRequested = false;
         ignoreNextOpenCheck = true;
-        if (request != null)
-            FinishSpawn(request, true);
-        view.Close();
+        try
+        {
+            try
+            {
+                if (request != null)
+                    FinishSpawn(request, true);
+            }
+            finally
+            {
+                view.Close();
+            }
+        }
+        catch (Exception error)
+        {
+            LoggerInstance.Error(error);
+        }
+        finally
+        {
+            RestoreGameplayInput();
+        }
+    }
+
+    private void RestoreGameplayInput()
+    {
         try
         {
             if (context != null && GameInput.HasContext(context))
@@ -214,16 +235,22 @@ public sealed class ItemSpawnerMod : MelonMod
             finally
             {
                 player = null;
-                GameInput.ShowCursor(wasCursorVisible);
-                Cursor.lockState = previousCursorLock;
-                Cursor.visible = wasCursorVisible;
+                try
+                {
+                    GameInput.ShowCursor(wasCursorVisible);
+                }
+                finally
+                {
+                    Cursor.lockState = previousCursorLock;
+                    Cursor.visible = wasCursorVisible;
+                }
             }
         }
     }
 
     private void BeginSpawn(IReadOnlyList<SpawnLine> lines)
     {
-        if (request != null || undoRequested || lines.Count == 0)
+        if (request != null || undoRequested || lines.Count == 0 || catalog.HasPendingSpawnItems(lines))
             return;
         var transform = GameManager.GetPlayerTransform();
         if (transform != null)

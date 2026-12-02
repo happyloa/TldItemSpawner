@@ -67,6 +67,7 @@ internal sealed partial class SpawnerView
     private GUIStyle? titleStyle;
     private GUIStyle labelStyle = null!;
     private GUIStyle smallStyle = null!;
+    private GUIStyle profileNoticeStyle = null!;
     private GUIStyle idStyle = null!;
     private GUIStyle buttonStyle = null!;
     private GUIStyle listStyle = null!;
@@ -222,10 +223,11 @@ internal sealed partial class SpawnerView
         Label(new Rect(24, 54, 385, 23), L("將選取的物品放到角色腳邊", "Place selected items at your feet"), smallStyle, Muted);
         DrawScaleControl(416, L("介面", "Panel"), settings.PanelScale, settings.AdjustPanelScale);
         DrawScaleControl(550, L("文字", "Text"), settings.TextScale, settings.AdjustTextScale);
-        if (saved.ProfileUnreadable || profileWriteFailed)
+        if (saved.ProfileChanged || saved.ProfileUnreadable || profileWriteFailed)
             Label(new Rect(687, 18, 226, 48), saved.ProfileUnreadable
                 ? L("設定檔唯讀", "Profile is read-only")
-                : L("未能儲存變更", "Changes could not be saved"), smallStyle, Warning);
+                : saved.ProfileChanged ? L("設定檔已變更，請重啟遊戲。", "Profile changed. Restart the game.")
+                : L("未能儲存變更", "Changes could not be saved"), profileNoticeStyle, Warning);
         string shortcut = settings.OpenKey == KeyCode.None ? "Esc" : $"{settings.OpenKey} / Esc";
         Label(new Rect(923, 26, 92, 36), shortcut, buttonStyle, Muted);
         if (Button(new Rect(1024, 26, 42, 36), "×"))
@@ -585,6 +587,8 @@ internal sealed partial class SpawnerView
                 string pasted = (GUIUtility.systemCopyBuffer ?? "").Split('\r', '\n')[0];
                 if (numeric)
                     pasted = pasted.Trim();
+                else if (field == TextField.SetName)
+                    pasted = SavedItems.ReplaceSetNameControls(pasted);
                 if (!numeric || (pasted.Length > 0 && pasted.All(IsQuantityDigit)))
                     value = (searchSelectAll ? "" : original) + pasted;
             }
@@ -793,6 +797,8 @@ internal sealed partial class SpawnerView
             titleStyle = MakeStyle(TextAnchor.MiddleLeft, FontStyle.Bold);
             labelStyle = MakeStyle(TextAnchor.MiddleLeft);
             smallStyle = MakeStyle(TextAnchor.MiddleLeft);
+            profileNoticeStyle = MakeStyle(TextAnchor.MiddleLeft);
+            profileNoticeStyle.wordWrap = true;
             idStyle = MakeStyle(TextAnchor.MiddleLeft);
             buttonStyle = MakeStyle(TextAnchor.MiddleCenter);
             listStyle = MakeStyle(TextAnchor.MiddleLeft);
@@ -806,6 +812,7 @@ internal sealed partial class SpawnerView
         titleStyle.fontSize = Mathf.RoundToInt(28 * factor);
         labelStyle.fontSize = Mathf.RoundToInt(15 * factor);
         smallStyle.fontSize = Mathf.RoundToInt(13 * factor);
+        profileNoticeStyle.fontSize = smallStyle.fontSize;
         idStyle.fontSize = Mathf.RoundToInt(11 * factor);
         buttonStyle.fontSize = Mathf.RoundToInt(14 * factor);
         listStyle.fontSize = buttonStyle.fontSize;
