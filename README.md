@@ -4,6 +4,14 @@ In Survival Mode, press **P** to open the item spawner. Choose an item, set the 
 
 The panel automatically scales with the game resolution. The **Panel −/+** and **Text −/+** buttons above the item list adjust the panel and its text independently, from 70% to 130%. The changes are saved immediately and can also be made in Mod Settings.
 
+Select an item to preview its original in-game icon and add it to **Favorites**. **Recent** lists the latest items you placed. Both are stored together with your saved sets in `UserData/TldItemSpawner.lists.json`.
+
+To make a set, select an item and its quantity and condition, then select **Add to set**. Return to **Catalog** to add more items. Give the set a name and select **Save set** to reuse it later. In **Sets**, you can edit or remove individual entries, switch between saved sets, and select **Spawn set** to place the full list.
+
+Batch placement looks for clear ground near the player and spreads items out. The result reports how many units were placed, including when a batch runs out of available ground or is interrupted.
+
+The menu supports all 19 languages listed in the game's settings. Auto follows the game's current language, and Mod Settings also lets you choose a menu language. Item names always come from the game.
+
 The list is built from the equipment and decoration assets available to the running game. The main filters follow the inventory tabs, with additional filters for plants, hides, weapons, ammunition, protective gear, wearable accessories, flasks, collectibles, and unique items. Search by the game's translated name, English name, or exact `GEAR_` identifier.
 
 Each category has its own **Filter** menu. For example, clothing can be filtered by equipment slot, ammunition by weapon type, and decor by placement category. The **Sort** menu can order by name or base weight. Food also supports sorting by calories in either direction. The food filters use the game's natural and packaged flags, with separate options for drinks and raw meat or fish. Fixed portions show the game's total calories. For variable-weight portions, the menu shows the calorie range and sorts by its midpoint.
@@ -17,6 +25,14 @@ Install [MelonLoader](https://github.com/LavaGang/MelonLoader), [ModSettings](ht
 在生存模式中按 **P**，選取物品及數量、狀況，再按 **生成到腳邊**。每次開啟選單時預設為 **1 件、100% 狀況**。按 **Esc** 或右上角 **×** 關閉。可在 **選項 → Mod Settings → Item Spawner / 物品生成器** 更改按鍵及選單語言。
 
 面板會依遊戲解析度自動調整大小。選單上方的 **介面 −/+** 和 **文字 −/+** 可以分別調整面板與文字，範圍為 70%～130%。調整會立即儲存，也可在 Mod Settings 更改。
+
+選取物品會顯示原版遊戲圖示，也可以**加入收藏**。**最近生成**會保留最近放置過的物品。收藏、最近生成和已儲存的套組都存在 `UserData/TldItemSpawner.lists.json`。
+
+要做套組時，先選好物品、數量與狀況，再按**加入套組**。可回到**目錄**繼續加入其他物品，最後替套組命名並按**儲存套組**。在**套組**頁可以修改或移除單項、切換已儲存的套組，或一次生成整套。
+
+批量生成會在玩家附近尋找空地並分散物品。空間不足或中途關閉選單時，結果會顯示實際放置的件數。
+
+介面支援遊戲選單中的全部 19 種語系。選擇「自動」會跟隨遊戲語言，也可以在 Mod Settings 指定介面語言。物品名稱一律由遊戲動態提供。
 
 選單沿用遊戲的背包分類，再加上植物、毛皮、武器、彈藥、防護裝備、穿戴配件、保溫瓶、收藏品、獨特物品等篩選。可用遊戲翻譯的物品名稱、英文名稱或 `GEAR_` ID 搜尋。拍立得、食譜卡、科技背包、防彈背心、槍套和保溫瓶都會在其遊戲資產載入時列出。一次性效果遵守遊戲既有規則，例如再拾取一個科技背包不會再增加負重上限。
 

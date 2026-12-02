@@ -1,15 +1,19 @@
 using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
 using Il2Cpp;
 using Il2CppInterop.Runtime.Injection;
 using Il2CppTLD.AddressableAssets;
 using MelonLoader;
+using MelonLoader.Utils;
 using ModSettings;
 using UnityEngine;
 using UnityEngine.AddressableAssets;
 using GameInput = Il2Cpp.InputManager;
 using UnityObject = UnityEngine.Object;
 
-[assembly: MelonInfo(typeof(TldItemSpawner.ItemSpawnerMod), "Item Spawner", "1.2.1", "happyloa")]
+[assembly: MelonInfo(typeof(TldItemSpawner.ItemSpawnerMod), "Item Spawner", "1.3.0", "happyloa")]
 [assembly: MelonGame("Hinterland", "TheLongDark")]
 
 namespace TldItemSpawner;
@@ -17,7 +21,9 @@ namespace TldItemSpawner;
 public sealed class ItemSpawnerMod : MelonMod
 {
     private readonly SpawnerSettings settings = new();
+    private readonly SettingsText settingsText = new();
     private ItemCatalog catalog = null!;
+    private SavedItems saved = null!;
     private SpawnerView view = null!;
     private GameObject? contextObject;
     private SpawnerInputContext? context;
@@ -25,7 +31,7 @@ public sealed class ItemSpawnerMod : MelonMod
     private PlayerControlMode previousMode;
     private bool wasCursorVisible;
     private CursorLockMode previousCursorLock;
-    private SpawnRequest? request;
+    private SpawnBatch? request;
     private string? openScene;
     private bool open;
     private bool closeRequested;
@@ -35,7 +41,8 @@ public sealed class ItemSpawnerMod : MelonMod
     {
         ClassInjector.RegisterTypeInIl2Cpp<SpawnerInputContext>();
         catalog = new ItemCatalog(LoggerInstance);
-        view = new SpawnerView(catalog);
+        saved = new SavedItems(Path.Combine(MelonEnvironment.UserDataDirectory, "TldItemSpawner.lists.json"), LoggerInstance);
+        view = new SpawnerView(catalog, saved, new ItemPreview(LoggerInstance));
         settings.AddToModSettings("Item Spawner / 物品生成器");
         LoggerInstance.Msg("Ready. Open the item spawner in gameplay with the key set in Mod Settings (default P).");
     }
@@ -47,6 +54,7 @@ public sealed class ItemSpawnerMod : MelonMod
 
         try
         {
+            settingsText.AddToGameTable();
             catalog.Update();
             if (open)
             {
@@ -163,7 +171,9 @@ public sealed class ItemSpawnerMod : MelonMod
         open = false;
         closeRequested = false;
         ignoreNextOpenCheck = true;
-        request = null;
+        if (request != null)
+            FinishSpawn(request, true);
+        view.Close();
         try
         {
             if (context != null && GameInput.HasContext(context))
@@ -186,84 +196,95 @@ public sealed class ItemSpawnerMod : MelonMod
         }
     }
 
-    private void BeginSpawn(CatalogItem item, int quantity, int condition)
+    private void BeginSpawn(IReadOnlyList<SpawnLine> lines)
     {
-        if (request == null)
-            request = new SpawnRequest(item, quantity, condition);
+        if (request != null || lines.Count == 0)
+            return;
+        var transform = GameManager.GetPlayerTransform();
+        if (transform != null)
+            request = new SpawnBatch(lines, transform);
     }
 
-    private void ContinueSpawn(SpawnRequest job)
+    private void ContinueSpawn(SpawnBatch job)
     {
-        var transform = GameManager.GetPlayerTransform();
-        if (player == null || transform == null)
+        if (player == null)
         {
-            request = null;
+            FinishSpawn(job, true);
             return;
         }
 
-        try
+        for (int attempt = 0; attempt < 6 && job.Index < job.Lines.Length; attempt++)
         {
-            for (int i = 0; i < 6 && job.Spawned < job.Quantity; i++)
+            var line = job.Lines[job.Index];
+            try
             {
-                Vector3 position = GetDropPoint(transform, job.Spawned);
-                job.Spawned += job.Item.Primary == Category.Decor
-                    ? SpawnDecoration(job.Item, position, transform.eulerAngles.y)
-                    : SpawnGear(player, job, position);
+                if (job.CurrentItem == null && !catalog.TryResolveSpawn(line.Key, out job.CurrentItem))
+                    throw new InvalidOperationException("This item is unavailable in the current game.");
+                var item = job.CurrentItem!;
+                int created = item.Primary == Category.Decor
+                    ? SpawnDecoration(item, job)
+                    : SpawnGear(player, item, line, job);
+                job.Placed += created;
+                job.LinePlaced += created;
+                if (job.LinePlaced == line.Quantity)
+                    FinishLine(job, line);
             }
-
-            if (job.Spawned < job.Quantity)
-                return;
-
-            LoggerInstance.Msg($"Placed {job.Spawned} × {job.Item.Key} at player feet (condition {job.Condition}%, if applicable).");
-            view.SpawnFinished(job.Item, job.Spawned, job.Quantity, job.Condition, null);
-            request = null;
+            catch (Exception error)
+            {
+                LoggerInstance.Warning($"Stopped placing {line.Key} after {job.LinePlaced}/{line.Quantity}: {error.Message}");
+                FinishLine(job, line);
+            }
         }
-        catch (Exception error)
+        if (job.Index == job.Lines.Length)
+            FinishSpawn(job, false);
+    }
+
+    private void FinishLine(SpawnBatch job, SpawnLine line)
+    {
+        if (job.LinePlaced > 0)
         {
-            LoggerInstance.Warning($"Spawn failed for {job.Item.Key} after {job.Spawned} units: {error}");
-            view.SpawnFinished(job.Item, job.Spawned, job.Quantity, job.Condition, error.Message);
-            request = null;
+            job.Recent.Add(line.Key);
+            LoggerInstance.Msg($"Placed {job.LinePlaced}/{line.Quantity} × {line.Key}.");
         }
+        job.Index++;
+        job.LinePlaced = 0;
+        job.CurrentItem = null;
+        job.Radius = 0f;
     }
 
-    private static Vector3 GetDropPoint(Transform transform, int index)
+    private void FinishSpawn(SpawnBatch job, bool interrupted)
     {
-        var camera = GameManager.GetMainCamera();
-        Vector3 forward = camera != null ? camera.transform.forward : transform.forward;
-        forward.y = 0f;
-        forward = forward.sqrMagnitude > 0.01f ? forward.normalized : transform.forward;
-        var side = new Vector3(forward.z, 0f, -forward.x);
-        float sideOffset = (index % 5 - 2) * 0.19f;
-        float distance = 0.68f + index / 5 % 5 * 0.17f;
-        Vector3 foot = transform.position;
-        Vector3 offset = forward * distance + side * sideOffset;
-        int layers = PlayerManager.GetLayerMaskForPlacementPosition();
-        if (Physics.Linecast(foot + Vector3.up * 0.75f, foot + offset + Vector3.up * 0.75f,
-            layers, QueryTriggerInteraction.Ignore))
-            offset = Vector3.zero;
-        return foot + offset;
+        request = null;
+        if (interrupted && job.Index < job.Lines.Length && job.LinePlaced > 0)
+            FinishLine(job, job.Lines[job.Index]);
+        saved.RecordRecent(job.Recent);
+        int remaining = job.Requested - job.Placed;
+        view.SpawnFinished(new SpawnSummary(job.Placed, job.Requested, remaining, interrupted));
+        LoggerInstance.Msg($"{(interrupted ? "Spawn interrupted" : "Spawn finished")}: {job.Placed}/{job.Requested} units placed.");
     }
 
-    private static int SpawnGear(PlayerManager player, SpawnRequest job, Vector3 position)
+    private static int SpawnGear(PlayerManager player, CatalogItem entry, SpawnLine line, SpawnBatch job)
     {
-        var instance = job.Reference != null
-            ? GearItem.InstantiateGearItem(job.Reference)
-            : GearItem.InstantiateGearItem(job.Item.AssetKey.Length > 0 ? job.Item.AssetKey : job.Item.Key);
+        var instance = entry.Guid.Length > 0
+            ? GearItem.InstantiateGearItem(new AssetReferenceGearItem(entry.Guid))
+            : GearItem.InstantiateGearItem(entry.AssetKey.Length > 0 ? entry.AssetKey : entry.Key);
         if (instance == null)
             throw new InvalidOperationException("This gear prefab is unavailable in the current game.");
 
         try
         {
+            Vector3 position = FindPosition(instance.gameObject, job);
             var item = player.FinishInstantiateItemAtLocation(instance, 1, position, true);
             if (item == null)
                 throw new InvalidOperationException("The game could not place this item on the ground.");
 
             var stack = item.GetStackableItem();
-            int created = stack != null ? job.Quantity - job.Spawned : 1;
+            int created = stack != null ? line.Quantity - job.LinePlaced : 1;
             if (stack != null)
                 stack.m_Units = created;
-            if (job.Item.HasCondition)
-                item.SetNormalizedHP(job.Condition / 100f, false);
+            if (entry.HasCondition)
+                item.SetNormalizedHP(line.Condition / 100f, false);
+            job.Placement.Reserve(item.transform.position, job.Radius);
             return created;
         }
         catch
@@ -274,14 +295,16 @@ public sealed class ItemSpawnerMod : MelonMod
         }
     }
 
-    private static int SpawnDecoration(CatalogItem item, Vector3 position, float heading)
+    private static int SpawnDecoration(CatalogItem item, SpawnBatch job)
     {
         if (!AssetHelper.TryInstantiateAsset(item.Guid, out DecorationItem decor, null, false, true) || decor == null)
             throw new InvalidOperationException("This decoration prefab is unavailable in the current game.");
         try
         {
-            decor.transform.SetPositionAndRotation(position + Vector3.up * 0.15f, Quaternion.Euler(0f, heading, 0f));
+            Vector3 position = FindPosition(decor.gameObject, job);
+            decor.transform.SetPositionAndRotation(position + Vector3.up * 0.15f, Quaternion.Euler(0f, job.Heading, 0f));
             decor.DropToReferencePosition(position);
+            job.Placement.Reserve(decor.transform.position, job.Radius);
         }
         catch
         {
@@ -292,21 +315,34 @@ public sealed class ItemSpawnerMod : MelonMod
         return 1;
     }
 
-    private sealed class SpawnRequest
+    private static Vector3 FindPosition(GameObject instance, SpawnBatch job)
     {
-        internal readonly CatalogItem Item;
-        internal readonly int Quantity;
-        internal readonly int Condition;
-        internal readonly AssetReferenceGearItem? Reference;
-        internal int Spawned;
+        if (job.Radius == 0f)
+            job.Radius = SpawnPlacement.Radius(instance);
+        if (job.Placement.TryFind(job.Radius, out var position))
+            return position;
+        throw new InvalidOperationException("No open ground near the player for this item.");
+    }
 
-        internal SpawnRequest(CatalogItem item, int quantity, int condition)
+    private sealed class SpawnBatch
+    {
+        internal readonly SpawnLine[] Lines;
+        internal readonly SpawnPlacement Placement;
+        internal readonly float Heading;
+        internal readonly int Requested;
+        internal readonly List<string> Recent = new();
+        internal int Index;
+        internal int LinePlaced;
+        internal int Placed;
+        internal float Radius;
+        internal CatalogItem? CurrentItem;
+
+        internal SpawnBatch(IReadOnlyList<SpawnLine> lines, Transform player)
         {
-            Item = item;
-            Quantity = quantity;
-            Condition = condition;
-            if (item.Primary != Category.Decor && item.Guid.Length != 0)
-                Reference = new AssetReferenceGearItem(item.Guid);
+            Lines = lines.ToArray();
+            Placement = new SpawnPlacement(player);
+            Heading = player.eulerAngles.y;
+            Requested = Lines.Sum(line => line.Quantity);
         }
     }
 }
@@ -316,7 +352,11 @@ public sealed class SpawnerInputContext : MonoBehaviour
     public SpawnerInputContext(IntPtr pointer) : base(pointer) { }
 }
 
-internal enum SpawnerLanguage { Auto, TraditionalChinese, English }
+internal enum SpawnerLanguage
+{
+    Auto, TraditionalChinese, English, German, Russian, French, Japanese, Korean, SimplifiedChinese, Swedish,
+    Turkish, Norwegian, Spanish, PortuguesePortugal, PortugueseBrazil, Dutch, Finnish, Italian, Polish, Ukrainian
+}
 
 internal sealed class SpawnerSettings : JsonModSettings
 {
@@ -324,23 +364,25 @@ internal sealed class SpawnerSettings : JsonModSettings
     internal const int MaximumScalePercent = 130;
     internal const int ScaleStepPercent = 5;
 
-    [Name("Open item spawner / 開啟物品生成器")]
-    [Description("Keyboard shortcut used during gameplay. / 遊戲中的開啟按鍵。")]
+    [Name(SettingsText.Open, Localize = true)]
+    [Description(SettingsText.OpenHelp, Localize = true)]
     public KeyCode OpenKey = KeyCode.P;
 
-    [Name("Menu language / 選單語言")]
-    [Description("Auto follows the game language. Item names use the game's translation. / 自動跟隨遊戲語言，物品名稱使用遊戲翻譯。")]
-    [Choice("Auto / 自動", "繁體中文", "English")]
+    [Name(SettingsText.Language, Localize = true)]
+    [Description(SettingsText.LanguageHelp, Localize = true)]
+    [Choice("Auto / 自動", "繁體中文", "English", "Deutsch", "Русский", "Français", "日本語", "한국어", "简体中文",
+        "Svenska", "Türkçe", "Norsk", "Español", "Português (Portugal)", "Português (Brasil)", "Nederlands",
+        "Suomi", "Italiano", "Polski", "Українська")]
     public SpawnerLanguage Language = SpawnerLanguage.Auto;
 
-    [Section("Interface / 介面")]
-    [Name("Panel scale / 介面縮放")]
-    [Description("Relative to the size chosen for the current resolution. / 以目前解析度的自動大小為基準。")]
+    [Section(SettingsText.Interface, Localize = true)]
+    [Name(SettingsText.Panel, Localize = true)]
+    [Description(SettingsText.PanelHelp, Localize = true)]
     [Slider(MinimumScalePercent, MaximumScalePercent, NumberFormat = "{0:0}%")]
     public int PanelScalePercent = 100;
 
-    [Name("Text scale / 文字縮放")]
-    [Description("Adjusts the text inside the panel. / 調整面板內的文字大小。")]
+    [Name(SettingsText.Text, Localize = true)]
+    [Description(SettingsText.TextHelp, Localize = true)]
     [Slider(MinimumScalePercent, MaximumScalePercent, NumberFormat = "{0:0}%")]
     public int TextScalePercent = 100;
 

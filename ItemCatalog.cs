@@ -335,6 +335,16 @@ internal sealed class ItemCatalog
 
     internal bool TryFind(string key, out CatalogItem? item) => items.TryGetValue(key, out item);
 
+    internal bool TryResolveSpawn(string key, out CatalogItem? item)
+    {
+        if (TryFind(key, out item))
+            return true;
+        if (!IsGearKey(key) || !AssetHelper.ValidateKey<GameObject>(key))
+            return false;
+        item = new CatalogItem(key, key, key, "", Category.Other, Category.All, true);
+        return true;
+    }
+
     internal static bool IsGearKey(string text)
     {
         if (text.Length <= 5 || !text.StartsWith("GEAR_", StringComparison.OrdinalIgnoreCase))

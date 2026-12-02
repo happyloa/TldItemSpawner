@@ -2,17 +2,18 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Il2Cpp;
+using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using UnityEngine;
 
 namespace TldItemSpawner;
 
-internal sealed class SpawnerView
+internal sealed partial class SpawnerView
 {
     private enum OptionMenu { None, Filter, Sort }
-    private enum SortOrder { Name, CaloriesHigh, CaloriesLow, WeightHigh, WeightLow }
+    private enum SortOrder { Name, CaloriesHigh, CaloriesLow, WeightHigh, WeightLow, Recent }
     private const int StandardPageSize = 7;
     private const int LargeTextPageSize = 6;
-    private const float Width = 848f;
+    private const float Width = 1090f;
     private const float Height = 628f;
     private const float CategoryRowHeight = 27f;
     private const float CategorySectionHeight = 27f;
@@ -53,6 +54,8 @@ internal sealed class SpawnerView
     };
 
     private readonly ItemCatalog catalog;
+    private readonly SavedItems saved;
+    private readonly ItemPreview preview;
     private readonly List<CatalogItem> results = new();
     private Category category;
     private ItemFacet activeFilter;
@@ -66,32 +69,38 @@ internal sealed class SpawnerView
     private GUIStyle buttonStyle = null!;
     private GUIStyle listStyle = null!;
     private Font? font;
-    private bool chinese;
+    private SpawnerLanguage uiLanguage;
+    private SpawnerLanguage itemLanguage;
+    private SpawnerLanguage fontLanguage;
+    private SpawnerLanguage fontItemLanguage;
     private string search = "";
     private bool searchSelectAll;
     private float categoryOffset;
     private bool draggingCategoryScrollbar;
     private float categoryDragDelta;
     private int catalogRevision = -1;
+    private int savedRevision = -1;
     private bool wasReady;
     private int page;
     private int pageSize = StandardPageSize;
     private int appliedTextScale;
     private int quantity = 1;
     private int condition = 100;
-    private string status = "";
-    private bool statusIsError;
+    private SpawnSummary? lastSummary;
 
-    internal SpawnerView(ItemCatalog catalog) => this.catalog = catalog;
+    internal SpawnerView(ItemCatalog catalog, SavedItems saved, ItemPreview preview)
+    {
+        this.catalog = catalog;
+        this.saved = saved;
+        this.preview = preview;
+    }
     internal bool SearchFocused { get; private set; }
 
     internal void Open(SpawnerLanguage language)
     {
         string gameLanguage = Localization.Language ?? "";
-        chinese = language == SpawnerLanguage.TraditionalChinese ||
-            (language == SpawnerLanguage.Auto &&
-                (gameLanguage.Contains("Chinese", StringComparison.OrdinalIgnoreCase) || gameLanguage.Contains("中文")));
-        status = "";
+        itemLanguage = UiText.FromGameLanguage(gameLanguage);
+        uiLanguage = language == SpawnerLanguage.Auto ? itemLanguage : language;
         quantity = 1;
         condition = 100;
         SearchFocused = false;
@@ -99,20 +108,19 @@ internal sealed class SpawnerView
         searchSelectAll = false;
         draggingCategoryScrollbar = false;
         catalogRevision = -1;
+        if (mode == LibraryMode.Sets && selectedLine >= 0)
+            SelectSetLine(selectedLine);
     }
 
-    internal void SpawnFinished(CatalogItem item, int amount, int requested, int actualCondition, string? error)
+    internal void SpawnFinished(SpawnSummary result) => lastSummary = result;
+
+    internal void Close()
     {
-        statusIsError = error != null;
-        if (statusIsError)
-            status = L($"已放置 {amount}/{requested} 件。其餘無法放置。", $"Placed {amount}/{requested}. The rest could not be placed.");
-        else
-            status = L($"已放置 {amount} 件 {item.Name}", $"Placed {amount} × {item.Name}");
-        if (amount > 0 && item.HasCondition && !statusIsError)
-            status += L($"（狀況 {actualCondition}%）", $" ({actualCondition}% condition)");
+        preview.Clear();
+        SearchFocused = false;
     }
 
-    internal void Draw(SpawnerSettings settings, bool spawning, Action close, Action<CatalogItem, int, int> spawn)
+    internal void Draw(SpawnerSettings settings, bool spawning, Action close, Action<IReadOnlyList<SpawnLine>> spawn)
     {
         int screenWidth = Screen.width;
         int screenHeight = Screen.height;
@@ -121,7 +129,7 @@ internal sealed class SpawnerView
             return;
 
         EnsureStyles(settings.TextScale);
-        if (catalogRevision != catalog.Revision || wasReady != catalog.IsReady)
+        if (catalogRevision != catalog.Revision || savedRevision != saved.Revision || wasReady != catalog.IsReady)
             RefreshResults();
 
         var oldMatrix = GUI.matrix;
@@ -139,10 +147,15 @@ internal sealed class SpawnerView
             GUI.matrix = Matrix4x4.TRS(
                 new Vector3((screenWidth - Width * scale) / 2f, (screenHeight - Height * scale) / 2f, 0f),
                 Quaternion.identity, new Vector3(scale, scale, 1f));
-            DismissOptionMenuOnOutsideClick();
+            if (mode != LibraryMode.Sets)
+                DismissOptionMenuOnOutsideClick();
             DrawHeader(settings, close);
             DrawCategories();
-            DrawResults(spawning);
+            if (mode == LibraryMode.Sets)
+                DrawSets(spawning, spawn);
+            else
+                DrawResults(spawning);
+            DrawLibrary(spawning);
             DrawControls(spawning, spawn);
             DrawOptionMenu();
         }
@@ -175,8 +188,8 @@ internal sealed class SpawnerView
         DrawScaleControl(416, L("介面", "Panel"), settings.PanelScale, settings.AdjustPanelScale);
         DrawScaleControl(550, L("文字", "Text"), settings.TextScale, settings.AdjustTextScale);
         string shortcut = settings.OpenKey == KeyCode.None ? "Esc" : $"{settings.OpenKey} / Esc";
-        Label(new Rect(682, 26, 92, 36), shortcut, buttonStyle, Muted);
-        if (Button(new Rect(782, 26, 42, 36), "×"))
+        Label(new Rect(923, 26, 92, 36), shortcut, buttonStyle, Muted);
+        if (Button(new Rect(1024, 26, 42, 36), "×"))
             close();
         Paint(new Rect(0, 82, Width, 1), Line);
     }
@@ -278,6 +291,8 @@ internal sealed class SpawnerView
 
     private void ChangeCategory(Category next)
     {
+        if (mode == LibraryMode.Sets)
+            ChangeMode(LibraryMode.Catalog);
         if (next != category)
         {
             category = next;
@@ -294,7 +309,7 @@ internal sealed class SpawnerView
     private void DrawResults(bool spawning)
     {
         var searchRect = new Rect(207, 93, 551, 36);
-        string input = EditSearch(searchRect);
+        string input = EditText(searchRect, search, L("搜尋品名、英文名或 GEAR_ ID", "Search name or GEAR_ ID"), 90);
         if (Button(new Rect(767, 93, 57, 36), L("清除", "Clear")))
             input = "";
         if (input != search)
@@ -312,10 +327,10 @@ internal sealed class SpawnerView
             ToggleOptions(OptionMenu.Sort);
 
         string indexText = catalog.DetailsPending(category)
-            ? L($"讀取分類資料中… · {results.Count} 項結果", $"Reading filter details… · {results.Count} results")
+            ? string.Format(L("讀取分類資料中… · {0} 項結果", "Reading filters… · {0} results"), results.Count)
             : catalog.IsReady
-            ? L($"{results.Count} 項結果 · 共 {catalog.Count} 項", $"{results.Count} results · {catalog.Count} total")
-            : L($"載入物品中… 已找到 {catalog.Count} 項", $"Loading items… {catalog.Count} found");
+            ? string.Format(L("{0} 項結果 · 共 {1} 項", "{0} results · {1} total"), results.Count, catalog.Count)
+            : string.Format(L("載入物品中… 已找到 {0} 項", "Loading items… {0} found"), catalog.Count);
         Label(new Rect(208, 172, 615, 20), indexText, smallStyle, Muted);
 
         if (optionMenu == OptionMenu.None && Event.current.type == EventType.ScrollWheel &&
@@ -341,7 +356,7 @@ internal sealed class SpawnerView
             {
                 selection = item;
                 SearchFocused = false;
-                status = "";
+                lastSummary = null;
             }
             float middle = row.height * 0.55f;
             Label(new Rect(row.x + 10, row.y + 1, row.width - 152, middle - 1), item.Name, labelStyle, Text);
@@ -416,7 +431,7 @@ internal sealed class SpawnerView
         bool filter = optionMenu == OptionMenu.Filter;
         var anchor = filter ? FilterButton : SortButton;
         int rows = filter ? 1 + ItemFilters.For(category).Count + (category == Category.All ? 0 : 1)
-            : category == Category.Food ? 5 : 3;
+            : 3 + (category == Category.Food ? 2 : 0) + (mode == LibraryMode.Recent ? 1 : 0);
         return new Rect(anchor.x, anchor.yMax + 4f, anchor.width, rows * 26f + 8f);
     }
 
@@ -439,6 +454,8 @@ internal sealed class SpawnerView
         else
         {
             int row = 0;
+            if (mode == LibraryMode.Recent)
+                DrawSortChoice(area, row++, SortOrder.Recent);
             DrawSortChoice(area, row++, SortOrder.Name);
             if (category == Category.Food)
             {
@@ -499,10 +516,11 @@ internal sealed class SpawnerView
         SortOrder.CaloriesLow => L("卡路里 · 低到高", "Calories · low to high"),
         SortOrder.WeightHigh => L("重量 · 重到輕", "Weight · heavy to light"),
         SortOrder.WeightLow => L("重量 · 輕到重", "Weight · light to heavy"),
+        SortOrder.Recent => L("最近生成", "Recent"),
         _ => L("依名稱排序", "Sort by name")
     };
 
-    private string EditSearch(Rect rect)
+    private string EditText(Rect rect, string original, string placeholder, int limit)
     {
         var current = Event.current;
         if (current.type == EventType.MouseDown && current.button == 0)
@@ -514,52 +532,53 @@ internal sealed class SpawnerView
         }
 
         Paint(rect, SearchFocused ? Selected : Field);
-        string value = search;
+        string value = original;
         if (SearchFocused && current.type == EventType.KeyDown)
         {
             if (current.control && current.keyCode == KeyCode.A)
                 searchSelectAll = true;
             else if (current.control && current.keyCode == KeyCode.V)
-                value = (searchSelectAll ? "" : search) + (GUIUtility.systemCopyBuffer ?? "").Split('\r', '\n')[0];
+                value = (searchSelectAll ? "" : original) + (GUIUtility.systemCopyBuffer ?? "").Split('\r', '\n')[0];
             else if (current.keyCode == KeyCode.Backspace || current.keyCode == KeyCode.Delete)
-                value = searchSelectAll || search.Length == 0 ? "" : search[..^1];
+                value = searchSelectAll || original.Length == 0 ? "" : original[..^1];
             else if (current.keyCode == KeyCode.Return || current.keyCode == KeyCode.KeypadEnter || current.keyCode == KeyCode.Tab)
                 SearchFocused = false;
             else if (!current.control && !current.alt && current.character != '\0' && !char.IsControl(current.character))
-                value = (searchSelectAll ? "" : search) + current.character;
+                value = (searchSelectAll ? "" : original) + current.character;
 
-            if (value != search)
+            if (value != original)
                 searchSelectAll = false;
             if (current.keyCode != KeyCode.Escape)
                 current.Use();
         }
 
-        if (value.Length > 90)
-            value = value[..90];
+        if (value.Length > limit)
+            value = value[..limit];
         var textRect = new Rect(rect.x + 10, rect.y, rect.width - 20, rect.height);
         if (value.Length == 0 && !SearchFocused)
-            Label(textRect, L("搜尋品名、英文名或 GEAR_ ID", "Search a name or GEAR_ ID"), smallStyle, Muted);
+            Label(textRect, placeholder, smallStyle, Muted);
         else
             Label(textRect, value + (SearchFocused && !searchSelectAll ? "|" : ""), labelStyle, searchSelectAll ? Accent : Text);
         return value;
     }
 
-    private void DrawControls(bool spawning, Action<CatalogItem, int, int> spawn)
+    private void DrawControls(bool spawning, Action<IReadOnlyList<SpawnLine>> spawn)
     {
         Paint(new Rect(0, 537, Width, 1), Line);
-        string selectedName = selection?.Name ?? L("請先選取物品", "Select an item");
+        string selectedName = mode == LibraryMode.Sets && selectedLine >= 0 && selectedLine < draftLines.Count
+            ? ItemName(draftLines[selectedLine].Key) : selection?.Name ?? L("請先選取物品", "Select an item");
         Label(new Rect(21, 546, 420, 23), selectedName, labelStyle, Text);
-        string notice = spawning ? L("正在放置物品…", "Placing items…") : status;
-        Label(new Rect(449, 546, 375, 23), notice, smallStyle, statusIsError ? Warning : Accent);
+        string notice = spawning ? L("正在放置物品…", "Placing items…") : FormatSummary();
+        Label(new Rect(449, 546, 617, 23), notice, smallStyle, lastSummary?.Failed > 0 ? Warning : Accent);
 
         Label(new Rect(21, 574, 66, 36), L("數量", "Quantity"), labelStyle, Muted);
         if (Button(new Rect(91, 574, 34, 36), "−"))
             quantity = Math.Max(1, quantity - (Event.current.shift ? 10 : 1));
         Label(new Rect(125, 574, 48, 36), quantity.ToString(), buttonStyle, Text);
         if (Button(new Rect(173, 574, 34, 36), "+"))
-            quantity = Math.Min(100, quantity + (Event.current.shift ? 10 : 1));
+            quantity = Math.Min(SavedItems.MaximumQuantity, quantity + (Event.current.shift ? 10 : 1));
         if (Button(new Rect(214, 574, 45, 36), "+10"))
-            quantity = Math.Min(100, quantity + 10);
+            quantity = Math.Min(SavedItems.MaximumQuantity, quantity + 10);
 
         Label(new Rect(288, 574, 81, 36), L("狀況", "Condition"), labelStyle, Muted);
         bool useCondition = selection?.HasCondition ?? false;
@@ -576,11 +595,20 @@ internal sealed class SpawnerView
         }
 
         bool priorEnabled = GUI.enabled;
-        GUI.enabled = priorEnabled && selection != null && !spawning;
+        GUI.enabled = priorEnabled && !spawning && (mode == LibraryMode.Sets ? selectedLine >= 0 : selection != null);
         try
         {
-            if (Button(new Rect(664, 572, 160, 40), L("生成到腳邊", "Spawn at feet"), true) && selection != null)
-                spawn(selection, quantity, condition);
+            string action = mode == LibraryMode.Sets ? L("更新項目", "Update entry") : L("生成到腳邊", "Spawn at feet");
+            if (Button(new Rect(664, 572, 160, 40), action, true))
+            {
+                if (mode == LibraryMode.Sets)
+                    UpdateSetLine();
+                else if (selection != null)
+                {
+                    lastSummary = null;
+                    spawn(new[] { new SpawnLine(selection.Key, quantity, condition) });
+                }
+            }
         }
         finally
         {
@@ -591,29 +619,31 @@ internal sealed class SpawnerView
     private void RefreshResults()
     {
         catalogRevision = catalog.Revision;
+        savedRevision = saved.Revision;
         wasReady = catalog.IsReady;
         string query = search.Trim();
         results.Clear();
         results.AddRange(catalog.Items.Where(item =>
-            item.AppearsIn(category) && ItemFilters.Matches(item, category, activeFilter) &&
+            item.AppearsIn(category) && ItemFilters.Matches(item, category, activeFilter) && InLibraryMode(item.Key) &&
             (query.Length == 0 || item.Key.Contains(query, StringComparison.OrdinalIgnoreCase) ||
                 item.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
                 item.EnglishName.Contains(query, StringComparison.OrdinalIgnoreCase) ||
                 item.SearchAliases.Contains(query, StringComparison.OrdinalIgnoreCase))));
         results.Sort(CompareResults);
 
-        if (results.Count == 0 && catalog.IsReady && category == Category.All && ItemCatalog.IsGearKey(query) &&
-            !catalog.TryFind(query, out _))
-            results.Add(new CatalogItem(query, L("依物品 ID 生成", "Spawn by exact ID"), query, "",
-                Category.Other, Category.All, true));
+        if (results.Count == 0 && catalog.IsReady && category == Category.All && activeFilter == ItemFacet.All &&
+            mode == LibraryMode.Catalog && catalog.TryResolveSpawn(query, out var typed) && typed != null)
+            results.Add(typed);
 
-        if (selection != null)
+        if (selection != null && mode != LibraryMode.Sets)
             selection = results.Find(item => item.Key == selection.Key);
         page = Math.Min(page, LastPage);
     }
 
     private int CompareResults(CatalogItem left, CatalogItem right)
     {
+        if (mode == LibraryMode.Recent && sort == SortOrder.Recent)
+            return saved.RecentRank(left.Key).CompareTo(saved.RecentRank(right.Key));
         int comparison = sort switch
         {
             SortOrder.CaloriesHigh => CompareNumber(left.Filters?.Food?.Calories, right.Filters?.Food?.Calories, true),
@@ -637,7 +667,7 @@ internal sealed class SpawnerView
     }
 
     private int LastPage => Math.Max(0, (results.Count - 1) / pageSize);
-    private string L(string chineseText, string englishText) => chinese ? chineseText : englishText;
+    private string L(string chineseText, string englishText) => UiText.Get(uiLanguage, englishText, chineseText);
 
     private static (string Chinese, string English) CategoryNames(Category category)
     {
@@ -675,13 +705,16 @@ internal sealed class SpawnerView
 
     private void EnsureStyles(int textScale)
     {
-        if (titleStyle == null)
+        if (titleStyle == null || fontLanguage != uiLanguage || fontItemLanguage != itemLanguage)
         {
-            font = Font.CreateDynamicFontFromOSFont("Microsoft JhengHei", 16);
-            if (font != null && !font.HasCharacter('物'))
-                font = Font.CreateDynamicFontFromOSFont("Noto Sans CJK TC", 16);
-            if (font != null && !font.HasCharacter('物'))
-                font = null;
+            if (font != null)
+                UnityEngine.Object.Destroy(font);
+            var faces = new[] { FontFor(uiLanguage), FontFor(itemLanguage), "Segoe UI", "Microsoft JhengHei", "Microsoft YaHei", "Yu Gothic", "Malgun Gothic" }
+                .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            font = Font.CreateDynamicFontFromOSFont(new Il2CppStringArray(faces), 16);
+            fontLanguage = uiLanguage;
+            fontItemLanguage = itemLanguage;
+            appliedTextScale = 0;
 
             titleStyle = MakeStyle(TextAnchor.MiddleLeft, FontStyle.Bold);
             labelStyle = MakeStyle(TextAnchor.MiddleLeft);
@@ -707,6 +740,15 @@ internal sealed class SpawnerView
         pageSize = textScale > 115 ? LargeTextPageSize : StandardPageSize;
         page = Math.Min(firstVisible / pageSize, LastPage);
     }
+
+    private static string FontFor(SpawnerLanguage language) => language switch
+    {
+        SpawnerLanguage.TraditionalChinese => "Microsoft JhengHei",
+        SpawnerLanguage.SimplifiedChinese => "Microsoft YaHei",
+        SpawnerLanguage.Japanese => "Yu Gothic",
+        SpawnerLanguage.Korean => "Malgun Gothic",
+        _ => "Segoe UI"
+    };
 
     private GUIStyle MakeStyle(TextAnchor anchor, FontStyle weight = FontStyle.Normal)
     {
