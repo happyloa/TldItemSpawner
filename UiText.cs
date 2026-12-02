@@ -16,6 +16,7 @@ internal static partial class UiText
         AddWesternEuropean();
         AddNordicAndEastern();
         AddAsianAndTurkish();
+        AddLibraryTools();
     }
 
     internal static SpawnerLanguage FromGameLanguage(string name) => name.Trim().ToLowerInvariant() switch

@@ -9,21 +9,28 @@ namespace TldItemSpawner;
 
 internal sealed record SpawnLine(string Key, int Quantity, int Condition);
 internal sealed record SavedSet(string Id, string Name, List<SpawnLine> Items);
-internal sealed record SpawnSummary(int Placed, int Requested, int Failed, bool Interrupted);
+internal sealed record SpawnSummary(int Placed, int Requested, int Failed, bool Interrupted, int GroundObjects);
+internal sealed record SetImportResult(SavedSet? First, int Imported, int AlreadyPresent, int Invalid, bool Failed);
 
 internal sealed class SavedItems
 {
     internal const int MaximumQuantity = 100;
     internal const int MaximumSetLines = 24;
+    internal const int MaximumSetNameLength = 55;
+    internal const string TransferFolder = "TldItemSpawner.Sets";
     private const int RecentLimit = 30;
+    private const int MaximumSetFileBytes = 65536;
+    private static readonly JsonSerializerOptions ExportJson = new() { WriteIndented = true };
     private static readonly StringComparer Keys = StringComparer.OrdinalIgnoreCase;
     private readonly string path;
+    private readonly string transferPath;
     private readonly MelonLogger.Instance logger;
     private readonly SavedData data;
 
     internal SavedItems(string path, MelonLogger.Instance logger)
     {
         this.path = path;
+        transferPath = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(path))!, TransferFolder);
         this.logger = logger;
         data = Read();
     }
@@ -78,6 +85,90 @@ internal sealed class SavedItems
             Save();
     }
 
+    internal bool ExportSet(SavedSet set)
+    {
+        try
+        {
+            Directory.CreateDirectory(transferPath);
+            char[] invalid = Path.GetInvalidFileNameChars();
+            string safeName = new(set.Name.Take(36).Select(character =>
+                invalid.Contains(character) || char.IsControl(character) ? '_' : character).ToArray());
+            string identifier = Guid.TryParse(set.Id, out Guid parsed) ? parsed.ToString("N")[..10] : Guid.NewGuid().ToString("N")[..10];
+            string filename = Path.Combine(transferPath, $"{safeName}-{identifier}.json");
+            WriteJson(filename, new TransferSet("TldItemSpawnerSet", 1, set.Name, set.Items), ExportJson);
+            return true;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            logger.Warning($"Could not export the Item Spawner set: {error.Message}");
+            return false;
+        }
+    }
+
+    internal SetImportResult ImportSets()
+    {
+        var additions = new List<SavedSet>();
+        int present = 0;
+        int invalid = 0;
+        try
+        {
+            Directory.CreateDirectory(transferPath);
+            foreach (string file in Directory.EnumerateFiles(transferPath, "*.json").OrderBy(Path.GetFileName, Keys))
+            {
+                TransferSet? transfer;
+                try
+                {
+                    using var stream = File.OpenRead(file);
+                    transfer = stream.Length <= MaximumSetFileBytes ? JsonSerializer.Deserialize<TransferSet>(stream) : null;
+                }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
+                {
+                    logger.Warning($"Could not import {Path.GetFileName(file)}: {error.Message}");
+                    invalid++;
+                    continue;
+                }
+                if (transfer is not { Format: "TldItemSpawnerSet", Version: 1, Name: { } title, Items: { } lines } ||
+                    title.Trim().Length is 0 or > MaximumSetNameLength || title.Any(char.IsControl) ||
+                    lines.Count is 0 or > MaximumSetLines || lines.Any(line => !IsValidImportedLine(line)))
+                {
+                    invalid++;
+                    continue;
+                }
+
+                string name = title.Trim();
+                if (data.Sets.Concat(additions).Any(set => Keys.Equals(set.Name, name) && set.Items.SequenceEqual(lines)))
+                {
+                    present++;
+                    continue;
+                }
+                additions.Add(new SavedSet(Guid.NewGuid().ToString("N"), name, lines));
+            }
+
+            if (additions.Count > 0)
+            {
+                int start = data.Sets.Count;
+                data.Sets.AddRange(additions);
+                try { WriteJson(path, data); }
+                catch
+                {
+                    data.Sets.RemoveRange(start, additions.Count);
+                    throw;
+                }
+                Revision++;
+            }
+            return new SetImportResult(additions.FirstOrDefault(), additions.Count, present, invalid, false);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            logger.Warning($"Could not import Item Spawner sets: {error.Message}");
+            return new SetImportResult(null, 0, present, invalid, true);
+        }
+    }
+
+    private static bool IsValidImportedLine(SpawnLine? line) => line != null &&
+        !string.IsNullOrWhiteSpace(line.Key) && line.Key.Length <= 256 && !line.Key.Any(char.IsControl) &&
+        line.Quantity is >= 1 and <= MaximumQuantity && line.Condition is >= 1 and <= 100;
+
     private SavedData Read()
     {
         try
@@ -115,15 +206,31 @@ internal sealed class SavedItems
         Revision++;
         try
         {
-            string temporary = path + ".tmp";
-            File.WriteAllText(temporary, JsonSerializer.Serialize(data));
-            File.Move(temporary, path, true);
+            WriteJson(path, data);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
             logger.Warning($"Could not save Item Spawner lists: {error.Message}");
         }
     }
+
+    private static void WriteJson<T>(string file, T value, JsonSerializerOptions? options = null)
+    {
+        string temporary = file + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            using (var stream = File.Open(temporary, FileMode.CreateNew, FileAccess.Write))
+                JsonSerializer.Serialize(stream, value, options);
+            File.Move(temporary, file, true);
+        }
+        finally
+        {
+            if (File.Exists(temporary))
+                File.Delete(temporary);
+        }
+    }
+
+    private sealed record TransferSet(string Format, int Version, string Name, List<SpawnLine> Items);
 
     private sealed class SavedData
     {

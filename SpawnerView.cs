@@ -87,6 +87,7 @@ internal sealed partial class SpawnerView
     private int quantity = 1;
     private int condition = 100;
     private SpawnSummary? lastSummary;
+    private UndoSummary? lastUndo;
 
     internal SpawnerView(ItemCatalog catalog, SavedItems saved, ItemPreview preview)
     {
@@ -112,7 +113,17 @@ internal sealed partial class SpawnerView
             SelectSetLine(selectedLine);
     }
 
-    internal void SpawnFinished(SpawnSummary result) => lastSummary = result;
+    internal void SpawnFinished(SpawnSummary result)
+    {
+        lastSummary = result;
+        lastUndo = null;
+    }
+
+    internal void UndoFinished(UndoSummary result)
+    {
+        lastSummary = null;
+        lastUndo = result;
+    }
 
     internal void Close()
     {
@@ -120,7 +131,8 @@ internal sealed partial class SpawnerView
         SearchFocused = false;
     }
 
-    internal void Draw(SpawnerSettings settings, bool spawning, Action close, Action<IReadOnlyList<SpawnLine>> spawn)
+    internal void Draw(SpawnerSettings settings, bool spawning, Action close, Action<IReadOnlyList<SpawnLine>> spawn,
+        bool canUndo, Action undo)
     {
         int screenWidth = Screen.width;
         int screenHeight = Screen.height;
@@ -156,7 +168,7 @@ internal sealed partial class SpawnerView
             else
                 DrawResults(spawning);
             DrawLibrary(spawning);
-            DrawControls(spawning, spawn);
+            DrawControls(spawning, spawn, canUndo, undo);
             DrawOptionMenu();
         }
         finally
@@ -562,14 +574,15 @@ internal sealed partial class SpawnerView
         return value;
     }
 
-    private void DrawControls(bool spawning, Action<IReadOnlyList<SpawnLine>> spawn)
+    private void DrawControls(bool spawning, Action<IReadOnlyList<SpawnLine>> spawn, bool canUndo, Action undo)
     {
         Paint(new Rect(0, 537, Width, 1), Line);
         string selectedName = mode == LibraryMode.Sets && selectedLine >= 0 && selectedLine < draftLines.Count
             ? ItemName(draftLines[selectedLine].Key) : selection?.Name ?? L("請先選取物品", "Select an item");
         Label(new Rect(21, 546, 420, 23), selectedName, labelStyle, Text);
         string notice = spawning ? L("正在放置物品…", "Placing items…") : FormatSummary();
-        Label(new Rect(449, 546, 617, 23), notice, smallStyle, lastSummary?.Failed > 0 ? Warning : Accent);
+        Label(new Rect(449, 546, 617, 23), notice, smallStyle,
+            lastSummary?.Failed > 0 || lastUndo?.Skipped > 0 ? Warning : Accent);
 
         Label(new Rect(21, 574, 66, 36), L("數量", "Quantity"), labelStyle, Muted);
         if (Button(new Rect(91, 574, 34, 36), "−"))
@@ -609,6 +622,17 @@ internal sealed partial class SpawnerView
                     spawn(new[] { new SpawnLine(selection.Key, quantity, condition) });
                 }
             }
+        }
+        finally
+        {
+            GUI.enabled = priorEnabled;
+        }
+
+        GUI.enabled = priorEnabled && !spawning && canUndo;
+        try
+        {
+            if (Button(new Rect(835, 572, 233, 40), L("撤銷上次生成", "Undo last spawn")))
+                undo();
         }
         finally
         {

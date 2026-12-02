@@ -13,7 +13,7 @@ using UnityEngine.AddressableAssets;
 using GameInput = Il2Cpp.InputManager;
 using UnityObject = UnityEngine.Object;
 
-[assembly: MelonInfo(typeof(TldItemSpawner.ItemSpawnerMod), "Item Spawner", "1.3.1", "happyloa")]
+[assembly: MelonInfo(typeof(TldItemSpawner.ItemSpawnerMod), "Item Spawner", "1.4.0", "happyloa")]
 [assembly: MelonGame("Hinterland", "TheLongDark")]
 
 namespace TldItemSpawner;
@@ -22,6 +22,7 @@ public sealed class ItemSpawnerMod : MelonMod
 {
     private readonly SpawnerSettings settings = new();
     private readonly SettingsText settingsText = new();
+    private readonly SpawnUndo undo = new();
     private ItemCatalog catalog = null!;
     private SavedItems saved = null!;
     private SpawnerView view = null!;
@@ -35,11 +36,13 @@ public sealed class ItemSpawnerMod : MelonMod
     private string? openScene;
     private bool open;
     private bool closeRequested;
+    private bool undoRequested;
     private bool ignoreNextOpenCheck;
 
     public override void OnInitializeMelon()
     {
         ClassInjector.RegisterTypeInIl2Cpp<SpawnerInputContext>();
+        SpawnUndo.Current = undo;
         catalog = new ItemCatalog(LoggerInstance);
         saved = new SavedItems(Path.Combine(MelonEnvironment.UserDataDirectory, "TldItemSpawner.lists.json"), LoggerInstance);
         view = new SpawnerView(catalog, saved, new ItemPreview(LoggerInstance));
@@ -93,7 +96,8 @@ public sealed class ItemSpawnerMod : MelonMod
             return;
         try
         {
-            view.Draw(settings, request != null, () => closeRequested = true, BeginSpawn);
+            view.Draw(settings, request != null, () => closeRequested = true, BeginSpawn,
+                undo.Available, () => undoRequested = true);
         }
         catch (Exception error)
         {
@@ -106,11 +110,14 @@ public sealed class ItemSpawnerMod : MelonMod
     {
         if (open)
             Close();
+        undo.Clear();
     }
 
     public override void OnDeinitializeMelon()
     {
         Close();
+        undo.Clear();
+        SpawnUndo.Current = null;
         catalog?.Cancel();
         if (contextObject != null)
             UnityObject.Destroy(contextObject);
@@ -161,6 +168,13 @@ public sealed class ItemSpawnerMod : MelonMod
         }
         if (request != null)
             ContinueSpawn(request);
+        else if (undoRequested)
+        {
+            undoRequested = false;
+            UndoSummary result = undo.Apply(LoggerInstance);
+            view.UndoFinished(result);
+            LoggerInstance.Msg($"Undo spawn: removed {result.Removed}, skipped {result.Skipped} units.");
+        }
     }
 
     private void Close()
@@ -170,6 +184,7 @@ public sealed class ItemSpawnerMod : MelonMod
 
         open = false;
         closeRequested = false;
+        undoRequested = false;
         ignoreNextOpenCheck = true;
         if (request != null)
             FinishSpawn(request, true);
@@ -198,7 +213,7 @@ public sealed class ItemSpawnerMod : MelonMod
 
     private void BeginSpawn(IReadOnlyList<SpawnLine> lines)
     {
-        if (request != null || lines.Count == 0)
+        if (request != null || undoRequested || lines.Count == 0)
             return;
         var transform = GameManager.GetPlayerTransform();
         if (transform != null)
@@ -244,10 +259,13 @@ public sealed class ItemSpawnerMod : MelonMod
         if (job.LinePlaced > 0)
         {
             job.Recent.Add(line.Key);
-            LoggerInstance.Msg($"Placed {job.LinePlaced}/{line.Quantity} × {line.Key}.");
+            string curing = job.LineInitialCure is float initial ? $"; initial curing {initial:P0}" : "";
+            LoggerInstance.Msg($"Placed {job.LinePlaced}/{line.Quantity} × {line.Key} ({job.LineObjects} ground objects{curing}).");
         }
         job.Index++;
         job.LinePlaced = 0;
+        job.LineObjects = 0;
+        job.LineInitialCure = null;
         job.CurrentItem = null;
         job.Radius = 0f;
     }
@@ -259,8 +277,9 @@ public sealed class ItemSpawnerMod : MelonMod
             FinishLine(job, job.Lines[job.Index]);
         saved.RecordRecent(job.Recent);
         int remaining = job.Requested - job.Placed;
-        view.SpawnFinished(new SpawnSummary(job.Placed, job.Requested, remaining, interrupted));
-        LoggerInstance.Msg($"{(interrupted ? "Spawn interrupted" : "Spawn finished")}: {job.Placed}/{job.Requested} units placed.");
+        undo.Remember(job.Objects);
+        view.SpawnFinished(new SpawnSummary(job.Placed, job.Requested, remaining, interrupted, job.Objects.Count));
+        LoggerInstance.Msg($"{(interrupted ? "Spawn interrupted" : "Spawn finished")}: {job.Placed}/{job.Requested} units placed as {job.Objects.Count} ground objects.");
     }
 
     private static int SpawnGear(PlayerManager player, CatalogItem entry, SpawnLine line, SpawnBatch job)
@@ -273,18 +292,28 @@ public sealed class ItemSpawnerMod : MelonMod
 
         try
         {
-            Vector3 position = FindPosition(instance.gameObject, job);
+            instance.SkipSpawnChanceRollInitialDecayAndAutoEvolve();
+            bool evolves = PrepareFreshItem(instance);
+            Vector3 position = FindPosition(instance.gameObject, job, evolves && entry.Detail == Category.Hides);
             var item = player.FinishInstantiateItemAtLocation(instance, 1, position, true);
             if (item == null)
                 throw new InvalidOperationException("The game could not place this item on the ground.");
 
+            if (evolves && !PrepareFreshItem(item))
+                throw new InvalidOperationException("The game replaced the fresh item during placement.");
+
             var stack = item.GetStackableItem();
-            int created = stack != null ? line.Quantity - job.LinePlaced : 1;
+            // Each evolving object needs its own curing progress and its own ground placement.
+            int created = stack != null && !evolves ? line.Quantity - job.LinePlaced : 1;
             if (stack != null)
                 stack.m_Units = created;
             if (entry.HasCondition)
                 item.SetNormalizedHP(line.Condition / 100f, false);
+            if (evolves)
+                job.LineInitialCure = Math.Max(job.LineInitialCure ?? 0f, item.m_EvolveItem.GetEvolveProgressValue());
             job.Placement.Reserve(item.transform.position, job.Radius);
+            job.Objects.Add(new SpawnUndo.PlacedItem(item, created));
+            job.LineObjects++;
             return created;
         }
         catch
@@ -293,6 +322,16 @@ public sealed class ItemSpawnerMod : MelonMod
                 GearManager.DestroyGearObject(instance);
             throw;
         }
+    }
+
+    private static bool PrepareFreshItem(GearItem item)
+    {
+        var evolve = item.m_EvolveItem;
+        if (evolve == null)
+            return false;
+        evolve.m_ForceNoAutoEvolve = true;
+        evolve.SetEvolveProgressValue(0f);
+        return true;
     }
 
     private static int SpawnDecoration(CatalogItem item, SpawnBatch job)
@@ -305,6 +344,8 @@ public sealed class ItemSpawnerMod : MelonMod
             decor.transform.SetPositionAndRotation(position + Vector3.up * 0.15f, Quaternion.Euler(0f, job.Heading, 0f));
             decor.DropToReferencePosition(position);
             job.Placement.Reserve(decor.transform.position, job.Radius);
+            job.Objects.Add(new SpawnUndo.PlacedItem(decor));
+            job.LineObjects++;
         }
         catch
         {
@@ -315,10 +356,14 @@ public sealed class ItemSpawnerMod : MelonMod
         return 1;
     }
 
-    private static Vector3 FindPosition(GameObject instance, SpawnBatch job)
+    private static Vector3 FindPosition(GameObject instance, SpawnBatch job, bool flatMaterial = false)
     {
         if (job.Radius == 0f)
+        {
             job.Radius = SpawnPlacement.Radius(instance);
+            if (flatMaterial)
+                job.Radius = Math.Min(job.Radius, 0.26f);
+        }
         if (job.Placement.TryFind(job.Radius, out var position))
             return position;
         throw new InvalidOperationException("No open ground near the player for this item.");
@@ -331,8 +376,11 @@ public sealed class ItemSpawnerMod : MelonMod
         internal readonly float Heading;
         internal readonly int Requested;
         internal readonly List<string> Recent = new();
+        internal readonly List<SpawnUndo.PlacedItem> Objects = new();
         internal int Index;
         internal int LinePlaced;
+        internal int LineObjects;
+        internal float? LineInitialCure;
         internal int Placed;
         internal float Radius;
         internal CatalogItem? CurrentItem;

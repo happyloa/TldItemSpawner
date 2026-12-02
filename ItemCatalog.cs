@@ -7,6 +7,7 @@ using Il2CppInterop.Runtime;
 using Il2CppTLD.AddressableAssets;
 using Il2CppTLD.Gear;
 using MelonLoader;
+using MelonLoader.Utils;
 using UnityEngine;
 using UnityEngine.AddressableAssets;
 using UnityEngine.ResourceManagement.AsyncOperations;
@@ -22,7 +23,7 @@ internal enum Category
 
 internal sealed record CatalogItem(string Key, string Name, string EnglishName, string Guid,
     Category Primary, Category Detail, bool HasCondition, string AssetKey = "",
-    float? WeightKg = null, GearFilterDetails? Filters = null)
+    float? WeightKg = null, GearFilterDetails? Filters = null, ItemSource Source = ItemSource.Unknown)
 {
     private string Id => Key.ToLowerInvariant();
     internal bool IsUnique => Id is "gear_camera" or "gear_technicalbackpack" or "gear_ballisticvest" or
@@ -64,6 +65,7 @@ internal sealed class ItemCatalog
     };
 
     private readonly MelonLogger.Instance logger;
+    private readonly CatalogSources sources;
     private readonly Queue<IResourceLocation> pending = new();
     private readonly Queue<string> pendingDecor = new();
     private readonly Queue<(string Key, IResourceLocation Location)> pendingGearPrefabs = new();
@@ -85,7 +87,11 @@ internal sealed class ItemCatalog
     private bool hadPendingBaseWork;
     private bool hadPendingDetailWork;
 
-    internal ItemCatalog(MelonLogger.Instance logger) => this.logger = logger;
+    internal ItemCatalog(MelonLogger.Instance logger)
+    {
+        this.logger = logger;
+        sources = new CatalogSources(MelonEnvironment.GameRootDirectory, logger);
+    }
     internal IEnumerable<CatalogItem> Items => items.Values;
     internal int Count => items.Count;
     internal int Revision { get; private set; }
@@ -339,9 +345,9 @@ internal sealed class ItemCatalog
     {
         if (TryFind(key, out item))
             return true;
-        if (!IsGearKey(key) || !AssetHelper.ValidateKey<GameObject>(key))
+        if (!IsGearKey(key) || !sources.TryResolve(key, out var source))
             return false;
-        item = new CatalogItem(key, key, key, "", Category.Other, Category.All, true);
+        item = new CatalogItem(key, key, key, "", Category.Other, Category.All, true, Source: source);
         return true;
     }
 
@@ -362,7 +368,7 @@ internal sealed class ItemCatalog
         var reference = data.PrefabReference;
         if (reference == null || !reference.RuntimeKeyIsValid())
             return;
-        if (!AssetHelper.ValidateKey<GameObject>(reference.AssetGUID))
+        if (!sources.TryResolve(reference.AssetGUID, out var source))
         {
             missingPrefabReferences++;
             return;
@@ -387,7 +393,7 @@ internal sealed class ItemCatalog
 
         var item = new CatalogItem(key, displayName, englishName ?? "", reference.AssetGUID,
             GetPrimaryCategory(data), GetDetailCategory(key), data.MaxHP > 0f,
-            WeightKg: data.BaseWeightKG.ToQuantity(1f));
+            WeightKg: data.BaseWeightKG.ToQuantity(1f), Source: source);
         if (items.TryAdd(key, item))
         {
             Revision++;
@@ -408,9 +414,10 @@ internal sealed class ItemCatalog
             name = key;
         string locId = data == null ? "" : data.DisplayNameLocID;
         string englishName = string.IsNullOrEmpty(locId) ? "" : Localization.GetForFallbackLanguage(locId);
+        sources.TryResolve(guid.Length > 0 ? guid : assetKey, out var source);
         var item = new CatalogItem(key, name, englishName ?? "", guid,
             data == null ? Category.Other : GetPrimaryCategory(data), GetDetailCategory(key), data == null || data.MaxHP > 0f,
-            assetKey, data?.BaseWeightKG.ToQuantity(1f));
+            assetKey, data?.BaseWeightKG.ToQuantity(1f), Source: source);
         if (ItemFilters.UsesPrefab(item.Primary) || ItemFilters.UsesPrefab(item.Detail))
             item = item with { Filters = ItemFilters.Read(item, gear.gameObject) };
         if (items.TryAdd(key, item))
@@ -427,8 +434,9 @@ internal sealed class ItemCatalog
 
         if (items.ContainsKey(key))
             key = $"{key} [{guid[..8]}]";
+        sources.TryResolve(guid, out var source);
         if (items.TryAdd(key, new CatalogItem(key, name, englishName ?? "", guid, Category.Decor, Category.All, false,
-            WeightKg: decor.Weight.ToQuantity(1f), Filters: ItemFilters.ReadDecor(decor))))
+            WeightKg: decor.Weight.ToQuantity(1f), Filters: ItemFilters.ReadDecor(decor), Source: source)))
             Revision++;
     }
 

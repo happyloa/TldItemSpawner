@@ -16,6 +16,7 @@ internal sealed partial class SpawnerView
     private int selectedLine = -1;
     private int setPage;
     private bool confirmDeleteSet;
+    private string? setTransferNotice;
 
     private bool InLibraryMode(string key) => mode switch
     {
@@ -51,13 +52,13 @@ internal sealed partial class SpawnerView
         DrawModeButton(new Rect(858, 133, 105, 34), LibraryMode.Recent, L("最近生成", "Recent"));
         DrawModeButton(new Rect(967, 133, 105, 34), LibraryMode.Sets, L("套組", "Sets"));
 
-        var iconArea = new Rect(863, 188, 200, 151);
+        var iconArea = new Rect(863, 188, 200, 137);
         Paint(iconArea, Field);
         preview.Update(selection, condition);
         if (preview.Icon != null)
         {
             if (Event.current.type == EventType.Repaint)
-                GUI.DrawTexture(new Rect(878, 197, 170, 133), preview.Icon, ScaleMode.ScaleToFit, true);
+                GUI.DrawTexture(new Rect(878, 195, 170, 122), preview.Icon, ScaleMode.ScaleToFit, true);
         }
         else
         {
@@ -69,8 +70,9 @@ internal sealed partial class SpawnerView
         if (selection == null)
             return;
 
-        Label(new Rect(862, 348, 206, 28), selection.Name, labelStyle, Text);
-        Label(new Rect(862, 376, 206, 20), selection.Key, idStyle, Muted);
+        Label(new Rect(862, 329, 206, 27), selection.Name, labelStyle, Text);
+        Label(new Rect(862, 357, 206, 20), selection.Key, idStyle, Muted);
+        Label(new Rect(862, 379, 206, 21), SourceName(selection.Source), smallStyle, Muted);
         string metric = FormatWeight(selection);
         if (selection.Filters?.Food?.Calories is float calories)
             metric += $" · {calories:0} kcal";
@@ -112,6 +114,15 @@ internal sealed partial class SpawnerView
 
     private string ItemName(string key) => catalog.TryFind(key, out var item) && item != null ? item.Name : key;
 
+    private string SourceName(ItemSource source) => source switch
+    {
+        ItemSource.BaseGame => L("遊戲本體", "Base game"),
+        ItemSource.Tales => L("遠境故事 DLC", "Tales DLC"),
+        ItemSource.Story => L("故事模式", "Story mode"),
+        ItemSource.OtherMod => L("其他模組", "Other mod"),
+        _ => L("來源未確認", "Unknown source")
+    };
+
     private void DrawSets(bool spawning, Action<IReadOnlyList<SpawnLine>> spawn)
     {
         Label(new Rect(208, 85, 440, 24), L("自訂套組", "Saved sets"), labelStyle, Text);
@@ -131,12 +142,12 @@ internal sealed partial class SpawnerView
 
         if (count > 0 && Button(new Rect(207, 120, 40, 31), "‹"))
             LoadSet(saved.Sets[index <= 0 ? count - 1 : index - 1]);
-        draftName = EditText(new Rect(252, 120, 518, 31), draftName, L("套組名稱", "Set name"), 55);
+        draftName = EditText(new Rect(252, 120, 518, 31), draftName, L("套組名稱", "Set name"), SavedItems.MaximumSetNameLength);
         if (count > 0 && Button(new Rect(775, 120, 49, 31), "›"))
             LoadSet(saved.Sets[(index + 1) % count]);
-        Label(new Rect(208, 154, 618, 24),
+        Label(new Rect(208, 154, 618, 24), setTransferNotice ?? (
             count == 0 ? L("尚無已儲存的套組", "No saved sets")
-                : $"{(index < 0 ? "—" : (index + 1).ToString())} / {count}", smallStyle, Muted);
+                : $"{(index < 0 ? "—" : (index + 1).ToString())} / {count}"), smallStyle, Muted);
 
         if (draftLines.Count == 0)
             Label(new Rect(208, 191, 617, 34), L("從物品目錄將物品加入套組。", "Add items from the catalog."), labelStyle, Muted);
@@ -172,6 +183,27 @@ internal sealed partial class SpawnerView
         bool enabled = GUI.enabled;
         try
         {
+            var storedSet = index < 0 ? null : saved.Sets[index];
+            GUI.enabled = enabled && !spawning && storedSet != null && storedSet.Name == draftName.Trim() &&
+                storedSet.Items.SequenceEqual(draftLines);
+            if (Button(new Rect(482, 445, 164, 29), L("匯出套組", "Export set")))
+                setTransferNotice = storedSet != null && saved.ExportSet(storedSet)
+                    ? string.Format(L("已匯出至 {0}", "Exported to {0}"), $"UserData/{SavedItems.TransferFolder}")
+                    : L("匯出失敗", "Export failed");
+
+            GUI.enabled = enabled && !spawning;
+            if (Button(new Rect(652, 445, 172, 29), L("匯入套組", "Import sets")))
+            {
+                var import = saved.ImportSets();
+                if (import.First != null)
+                    LoadSet(import.First);
+                setTransferNotice = import.Failed ? L("匯入失敗", "Import failed")
+                    : import is { Imported: 0, AlreadyPresent: 0, Invalid: 0 }
+                        ? string.Format(L("在 {0} 找不到套組檔", "No set files in {0}"), $"UserData/{SavedItems.TransferFolder}")
+                        : string.Format(L("匯入 {0} · 已存在 {1} · 無效 {2}", "Imported {0} · existing {1} · invalid {2}"),
+                            import.Imported, import.AlreadyPresent, import.Invalid);
+            }
+
             GUI.enabled = enabled && !spawning && draftId != null;
             if (Button(new Rect(207, 486, 183, 34), confirmDeleteSet
                 ? L("再按一次刪除", "Press again to delete") : L("刪除套組", "Delete set")))
@@ -201,6 +233,7 @@ internal sealed partial class SpawnerView
                 draftId = stored.Id;
                 draftName = stored.Name;
                 confirmDeleteSet = false;
+                setTransferNotice = null;
             }
         }
         finally
@@ -220,6 +253,7 @@ internal sealed partial class SpawnerView
             draftLines.AddRange(set.Items);
         setPage = 0;
         confirmDeleteSet = false;
+        setTransferNotice = null;
         SearchFocused = false;
         ClearSetSelection();
     }
@@ -253,8 +287,17 @@ internal sealed partial class SpawnerView
 
     private string FormatSummary()
     {
+        if (lastUndo is { } undo)
+            return string.Format(L("已撤銷 {0} 件 · 略過 {1} 件", "Undone {0} · skipped {1}"), undo.Removed, undo.Skipped);
         if (lastSummary is not { } summary)
             return "";
+        if (summary.GroundObjects < summary.Placed)
+        {
+            string stackFormat = summary.Interrupted
+                ? L("已中止 · 放置 {0}/{1} 件 · 地上 {2} 堆或件", "Interrupted · placed {0}/{1} · {2} on ground")
+                : L("已放置 {0}/{1} 件 · 地上 {2} 堆或件", "Placed {0}/{1} · {2} on ground");
+            return string.Format(stackFormat, summary.Placed, summary.Requested, summary.GroundObjects);
+        }
         string format = summary.Interrupted ? L("已中止 · 放置 {0}/{1} 件", "Interrupted · placed {0}/{1}")
             : L("已放置 {0}/{1} 件", "Placed {0}/{1}");
         return string.Format(format, summary.Placed, summary.Requested);

@@ -4,11 +4,13 @@ In Survival Mode, press **P** to open the item spawner. Choose an item, set the 
 
 The panel automatically scales with the game resolution. The **Panel −/+** and **Text −/+** buttons above the item list adjust the panel and its text independently, from 70% to 130%. The changes are saved immediately and can also be made in Mod Settings.
 
-Select an item to preview its original in-game icon and add it to **Favorites**. **Recent** lists the latest items you placed. Both are stored together with your saved sets in `UserData/TldItemSpawner.lists.json`.
+Select an item to preview its original in-game icon, see its content source, and add it to **Favorites**. Source labels identify the base game, Tales DLC, story content, and other mods when the loaded assets identify their origin. **Recent** lists the latest items you placed. Both are stored together with your saved sets in `UserData/TldItemSpawner.lists.json`.
 
 To make a set, select an item and its quantity and condition, then select **Add to set**. Return to **Catalog** to add more items. Give the set a name and select **Save set** to reuse it later. In **Sets**, you can edit or remove individual entries, switch between saved sets, and select **Spawn set** to place the full list.
 
-Batch placement looks for clear ground near the player and spreads items out. The result reports how many units were placed, including when a batch runs out of available ground or is interrupted.
+Select a saved set and click **Export set** to write a shareable JSON file under `UserData/TldItemSpawner.Sets`. Copy shared set files into that folder and use **Import sets** to add them to your library. Import skips identical sets and adds different sets alongside your existing ones.
+
+Batch placement looks for clear ground near the player. Fresh hides and other items that cure on the ground start at zero curing progress and are placed individually. For stackable gear, the result shows the number of units and how many objects or stacks are on the ground. **Undo last spawn** removes the latest batch's untouched items in the current scene and reports how many it skipped.
 
 The menu supports all 19 languages listed in the game's settings. Auto follows the game's current language, and Mod Settings also lets you choose a menu language. Item names always come from the game.
 
@@ -26,11 +28,13 @@ Install [MelonLoader](https://github.com/LavaGang/MelonLoader), [ModSettings](ht
 
 面板會依遊戲解析度自動調整大小。選單上方的 **介面 −/+** 和 **文字 −/+** 可以分別調整面板與文字，範圍為 70%～130%。調整會立即儲存，也可在 Mod Settings 更改。
 
-選取物品會顯示原版遊戲圖示，也可以**加入收藏**。**最近生成**會保留最近放置過的物品。收藏、最近生成和已儲存的套組都存在 `UserData/TldItemSpawner.lists.json`。
+選取物品會顯示原版圖示和物品來源，也可以**加入收藏**。可確認來源時，會標出遊戲本體、遠境故事 DLC、故事模式或其他模組。**最近生成**會保留最近放置過的物品。收藏、最近生成和已儲存的套組都存在 `UserData/TldItemSpawner.lists.json`。
 
 要做套組時，先選好物品、數量與狀況，再按**加入套組**。可回到**目錄**繼續加入其他物品，最後替套組命名並按**儲存套組**。在**套組**頁可以修改或移除單項、切換已儲存的套組，或一次生成整套。
 
-批量生成會在玩家附近尋找空地並分散物品。空間不足或中途關閉選單時，結果會顯示實際放置的件數。
+選擇已儲存的套組後，按**匯出套組**可將它存成 `UserData/TldItemSpawner.Sets` 裡的 JSON 檔。把收到的套組檔放進同一個資料夾，再按**匯入套組**即可加入。匯入會略過已有的相同套組，內容不同的套組會各自保留。
+
+批量生成會在玩家附近尋找空地。會在地面乾化的物品，例如新鮮毛皮，會逐件放置，從 0% 開始乾化。可堆疊物品會分別顯示生成件數和地面堆數。按**撤銷上次生成**可收回目前場景中上一批仍在原處的物品，介面也會顯示略過件數。
 
 介面支援遊戲選單中的全部 19 種語系。選擇「自動」會跟隨遊戲語言，也可以在 Mod Settings 指定介面語言。物品名稱一律由遊戲動態提供。
 

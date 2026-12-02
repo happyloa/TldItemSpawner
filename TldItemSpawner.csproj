@@ -22,6 +22,10 @@
       <HintPath>$(LoaderAssemblies)/Il2CppInterop.Runtime.dll</HintPath>
       <Private>false</Private>
     </Reference>
+    <Reference Include="0Harmony">
+      <HintPath>$(LoaderAssemblies)/0Harmony.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
     <Reference Include="ModSettings">
       <HintPath>$(TldPath)/Mods/ModSettings.dll</HintPath>
       <Private>false</Private>
