@@ -8,10 +8,10 @@
       "name": "TldItemSpawner",
       "displayName": "Item Spawner",
       "type": "mod",
-      "version": "1.3.0",
+      "version": "1.3.1",
       "released": "2026-12-01",
       "updated": "2026-12-02",
-      "downloadURL": "https://github.com/happyloa/TldItemSpawner/releases/download/v1.3.0/TldItemSpawner.dll",
+      "downloadURL": "https://github.com/happyloa/TldItemSpawner/releases/download/v1.3.1/TldItemSpawner.dll",
       "modURL": "https://github.com/happyloa/TldItemSpawner",
       "description": "Press P in Survival Mode to browse, preview, and place gear and decorations. Includes favorites, recent placements, custom sets, category filters, calorie sorting, and all 19 game interface languages.",
       "tags": "spawn, items, gear, inventory, decorations, cheat",
@@ -23,7 +23,7 @@
       "status": {
         "working": true,
         "beta": false,
-        "patchnotes": "Added favorites, recent placements, original game icon previews, saved sets, and all 19 game interface languages. Improved batch placement, interruption reporting, and exact-ID search.",
+        "patchnotes": "Fixed missing inventory thumbnails for the Hunting Knife and other gear that use the game's default icon lookup.",
         "notes": "",
         "issues": ""
       },

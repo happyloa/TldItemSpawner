@@ -12,6 +12,7 @@ internal sealed class ItemPreview
     private readonly MelonLogger.Instance logger;
     private AsyncOperationHandle<GameObject>? prefab;
     private AsyncOperationHandle<Texture2D>? texture;
+    private string? selectedKey;
     private string? route;
     private int appliedCondition = -1;
     private bool readPrefab;
@@ -22,10 +23,13 @@ internal sealed class ItemPreview
 
     internal void Update(CatalogItem? item, int condition)
     {
-        string? nextRoute = item == null ? null : item.Guid.Length > 0 ? item.Guid : item.AssetKey;
-        if (route != nextRoute)
+        string? nextRoute = null;
+        if (item != null)
+            nextRoute = item.Guid.Length > 0 ? item.Guid : item.AssetKey.Length > 0 ? item.AssetKey : item.Key;
+        if (selectedKey != item?.Key || route != nextRoute)
         {
             Clear();
+            selectedKey = item?.Key;
             route = nextRoute;
             if (!string.IsNullOrEmpty(route))
             {
@@ -36,27 +40,27 @@ internal sealed class ItemPreview
 
         try
         {
-            if (prefab is { } asset && asset.IsDone && asset.Status == AsyncOperationStatus.Succeeded &&
-                asset.Result != null && (!readPrefab || (item?.Primary != Category.Decor && appliedCondition != condition)))
+            if (item != null && (prefab is not { } asset || asset.IsDone) &&
+                (!readPrefab || (item.Primary != Category.Decor && appliedCondition != condition)))
             {
                 bool first = !readPrefab;
                 readPrefab = true;
                 appliedCondition = condition;
-                if (item?.Primary == Category.Decor)
+                var source = prefab is { Status: AsyncOperationStatus.Succeeded } loaded ? loaded.Result : null;
+                if (item.Primary == Category.Decor)
                 {
-                    var decoration = asset.Result.GetComponent<DecorationItem>();
+                    var decoration = source == null ? null : source.GetComponent<DecorationItem>();
                     LoadTexture(decoration?.IconReference);
                 }
                 else
                 {
-                    var gear = asset.Result.GetComponent<GearItem>();
-                    var data = gear == null ? null : gear.GearItemData;
-                    var iconData = data == null ? null : data.IconData;
-                    var icon = iconData == null ? null : iconData.GetInventoryIcon(condition / 100f);
-                    if (icon != null)
-                        Icon = icon;
-                    else if (first && data != null)
-                        LoadTexture(data.CoverFlowMainTexture);
+                    var gear = source == null ? null : source.GetComponent<GearItem>();
+                    // The game resolves the normal inventory texture even for gear without explicit icon data.
+                    Icon = gear == null ? null : Utils.GetInventoryIconTexture(gear, condition);
+                    if (Icon == null)
+                        Icon = Utils.GetInventoryIconTextureFromPrefabName(item.Key, false);
+                    if (Icon == null && first && gear != null)
+                        LoadTexture(gear.GearItemData?.CoverFlowMainTexture);
                 }
             }
             if (Icon == null && texture is { } draw && draw.IsDone && draw.Status == AsyncOperationStatus.Succeeded)
@@ -64,9 +68,6 @@ internal sealed class ItemPreview
         }
         catch (Exception error)
         {
-            string? failedRoute = route;
-            Clear();
-            route = failedRoute;
             LogFailure(error);
         }
     }
@@ -86,6 +87,7 @@ internal sealed class ItemPreview
             Addressables.Release(asset);
         texture = null;
         prefab = null;
+        selectedKey = null;
         route = null;
         readPrefab = false;
         appliedCondition = -1;
