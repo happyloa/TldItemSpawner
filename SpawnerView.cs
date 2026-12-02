@@ -127,6 +127,7 @@ internal sealed partial class SpawnerView
 
     internal void Close()
     {
+        AbandonSetFileDialog();
         preview.Clear();
         SearchFocused = false;
     }
@@ -148,6 +149,7 @@ internal sealed partial class SpawnerView
         var oldColor = GUI.color;
         var oldContentColor = GUI.contentColor;
         var oldBackgroundColor = GUI.backgroundColor;
+        var oldEnabled = GUI.enabled;
         var oldDepth = GUI.depth;
         try
         {
@@ -155,6 +157,13 @@ internal sealed partial class SpawnerView
             GUI.color = Color.white;
             GUI.contentColor = Color.white;
             GUI.backgroundColor = Color.white;
+            if (SetFileDialogActive)
+            {
+                GUI.enabled = false;
+                var input = Event.current;
+                if (input.isKey || input.isMouse || input.type == EventType.ScrollWheel)
+                    input.Use();
+            }
             Paint(new Rect(0, 0, screenWidth, screenHeight), new Color(0, 0, 0, 0.45f));
             GUI.matrix = Matrix4x4.TRS(
                 new Vector3((screenWidth - Width * scale) / 2f, (screenHeight - Height * scale) / 2f, 0f),
@@ -178,6 +187,7 @@ internal sealed partial class SpawnerView
             GUI.color = oldColor;
             GUI.contentColor = oldContentColor;
             GUI.backgroundColor = oldBackgroundColor;
+            GUI.enabled = oldEnabled;
         }
     }
 

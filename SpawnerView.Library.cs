@@ -1,6 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using MelonLoader;
 using UnityEngine;
 
 namespace TldItemSpawner;
@@ -17,6 +21,90 @@ internal sealed partial class SpawnerView
     private int setPage;
     private bool confirmDeleteSet;
     private string? setTransferNotice;
+    private PendingSetFile? pendingSetFile;
+    private float setFileFocusDeadline;
+
+    private sealed record PendingSetFile(Task<string?> Selection, CancellationTokenSource Cancellation, SavedSet? Export);
+
+    private bool SetFileDialogActive => pendingSetFile != null || setFileFocusDeadline > 0f;
+
+    private void BeginSetFileDialog(SavedSet? export)
+    {
+        if (SetFileDialogActive)
+            return;
+        var cancellation = new CancellationTokenSource();
+        string title = export == null ? L("匯入套組", "Import sets") : L("匯出套組", "Export set");
+        string? proposed = export == null ? null : SavedItems.SuggestedExportName(export);
+        var task = SetFileDialog.Show(title, saved.SetFileDirectory, proposed, cancellation.Token);
+        pendingSetFile = new PendingSetFile(task, cancellation, export);
+        setTransferNotice = null;
+        SearchFocused = false;
+    }
+
+    internal bool UpdateSetFileDialog(MelonLogger.Instance logger)
+    {
+        if (pendingSetFile is not { } pending)
+        {
+            if (setFileFocusDeadline == 0f)
+                return false;
+            if (Application.isFocused || Time.realtimeSinceStartup >= setFileFocusDeadline)
+                setFileFocusDeadline = 0f;
+            return true;
+        }
+        if (!pending.Selection.IsCompleted)
+            return true;
+
+        pendingSetFile = null;
+        setFileFocusDeadline = Time.realtimeSinceStartup + 1f;
+        try
+        {
+            string? file = pending.Selection.GetAwaiter().GetResult();
+            if (file != null)
+                FinishSetFileDialog(file, pending.Export);
+        }
+        catch (Exception error)
+        {
+            logger.Warning($"Could not complete the set file dialog: {error.Message}");
+            setTransferNotice = pending.Export == null ? L("匯入失敗", "Import failed") : L("匯出失敗", "Export failed");
+        }
+        finally
+        {
+            pending.Cancellation.Dispose();
+        }
+        return true;
+    }
+
+    private void FinishSetFileDialog(string file, SavedSet? export)
+    {
+        if (export != null)
+        {
+            setTransferNotice = saved.ExportSet(export, file)
+                ? string.Format(L("已匯出至 {0}", "Exported to {0}"), Path.HasExtension(file) ? Path.GetFileName(file) : Path.GetFileName(file) + ".json")
+                : L("匯出失敗", "Export failed");
+            return;
+        }
+
+        var import = saved.ImportSets(new[] { file });
+        if (import.First != null)
+            LoadSet(import.First);
+        setTransferNotice = import.Failed ? L("匯入失敗", "Import failed")
+            : string.Format(L("匯入 {0} · 已存在 {1} · 無效 {2}", "Imported {0} · existing {1} · invalid {2}"),
+                import.Imported, import.AlreadyPresent, import.Invalid);
+    }
+
+    private void AbandonSetFileDialog()
+    {
+        setFileFocusDeadline = 0f;
+        if (pendingSetFile is not { } pending)
+            return;
+        pendingSetFile = null;
+        pending.Cancellation.Cancel();
+        _ = pending.Selection.ContinueWith(completed =>
+        {
+            _ = completed.Exception;
+            pending.Cancellation.Dispose();
+        }, TaskScheduler.Default);
+    }
 
     private bool InLibraryMode(string key) => mode switch
     {
@@ -186,23 +274,12 @@ internal sealed partial class SpawnerView
             var storedSet = index < 0 ? null : saved.Sets[index];
             GUI.enabled = enabled && !spawning && storedSet != null && storedSet.Name == draftName.Trim() &&
                 storedSet.Items.SequenceEqual(draftLines);
-            if (Button(new Rect(482, 445, 164, 29), L("匯出套組", "Export set")))
-                setTransferNotice = storedSet != null && saved.ExportSet(storedSet)
-                    ? string.Format(L("已匯出至 {0}", "Exported to {0}"), $"UserData/{SavedItems.TransferFolder}")
-                    : L("匯出失敗", "Export failed");
+            if (Button(new Rect(482, 445, 164, 29), L("匯出套組", "Export set")) && storedSet != null)
+                BeginSetFileDialog(storedSet);
 
             GUI.enabled = enabled && !spawning;
             if (Button(new Rect(652, 445, 172, 29), L("匯入套組", "Import sets")))
-            {
-                var import = saved.ImportSets();
-                if (import.First != null)
-                    LoadSet(import.First);
-                setTransferNotice = import.Failed ? L("匯入失敗", "Import failed")
-                    : import is { Imported: 0, AlreadyPresent: 0, Invalid: 0 }
-                        ? string.Format(L("在 {0} 找不到套組檔", "No set files in {0}"), $"UserData/{SavedItems.TransferFolder}")
-                        : string.Format(L("匯入 {0} · 已存在 {1} · 無效 {2}", "Imported {0} · existing {1} · invalid {2}"),
-                            import.Imported, import.AlreadyPresent, import.Invalid);
-            }
+                BeginSetFileDialog(null);
 
             GUI.enabled = enabled && !spawning && draftId != null;
             if (Button(new Rect(207, 486, 183, 34), confirmDeleteSet

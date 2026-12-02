@@ -8,7 +8,9 @@ Select an item to preview its original in-game icon, see its content source, and
 
 To make a set, select an item and its quantity and condition, then select **Add to set**. Return to **Catalog** to add more items. Give the set a name and select **Save set** to reuse it later. In **Sets**, you can edit or remove individual entries, switch between saved sets, and select **Spawn set** to place the full list.
 
-Select a saved set and click **Export set** to write a shareable JSON file under `UserData/TldItemSpawner.Sets`. Copy shared set files into that folder and use **Import sets** to add them to your library. Import skips identical sets and adds different sets alongside your existing ones.
+Select a saved set and click **Export set** to choose a folder and filename for its JSON file. Click **Import sets** to choose a JSON file. You can select files exported by older versions from `UserData/TldItemSpawner.Sets`. Import skips an identical set and adds a different set alongside your existing ones.
+
+The file chooser uses the Windows dialog on Windows and when running the Windows game through Proton. On macOS it uses the system Open and Save panels. Native Linux uses either `zenity` or `kdialog` from the desktop session. macOS and native Linux still require a working The Long Dark installation with MelonLoader and ModSettings.
 
 Batch placement looks for clear ground near the player. Fresh hides and other items that cure on the ground start at zero curing progress and are placed individually. For stackable gear, the result shows the number of units and how many objects or stacks are on the ground. **Undo last spawn** removes the latest batch's untouched items in the current scene and reports how many it skipped.
 
@@ -32,7 +34,9 @@ Install [MelonLoader](https://github.com/LavaGang/MelonLoader), [ModSettings](ht
 
 要做套組時，先選好物品、數量與狀況，再按**加入套組**。可回到**目錄**繼續加入其他物品，最後替套組命名並按**儲存套組**。在**套組**頁可以修改或移除單項、切換已儲存的套組，或一次生成整套。
 
-選擇已儲存的套組後，按**匯出套組**可將它存成 `UserData/TldItemSpawner.Sets` 裡的 JSON 檔。把收到的套組檔放進同一個資料夾，再按**匯入套組**即可加入。匯入會略過已有的相同套組，內容不同的套組會各自保留。
+選擇已儲存的套組後，按**匯出套組**即可選擇 JSON 的儲存位置與檔名。按**匯入套組**可選取一個 JSON 檔，舊版存在 `UserData/TldItemSpawner.Sets` 的檔案也可選取。匯入會略過已有的相同套組，內容不同的套組會各自保留。
+
+Windows 和透過 Proton 執行的 Windows 版遊戲使用 Windows 選檔視窗。macOS 使用系統的開啟和儲存視窗。原生 Linux 版使用桌面環境裡的 `zenity` 或 `kdialog`。macOS 和原生 Linux 需先能透過 MelonLoader 和 ModSettings 執行模組。
 
 批量生成會在玩家附近尋找空地。會在地面乾化的物品，例如新鮮毛皮，會逐件放置，從 0% 開始乾化。可堆疊物品會分別顯示生成件數和地面堆數。按**撤銷上次生成**可收回目前場景中上一批仍在原處的物品，介面也會顯示略過件數。
 

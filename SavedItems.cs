@@ -17,20 +17,19 @@ internal sealed class SavedItems
     internal const int MaximumQuantity = 100;
     internal const int MaximumSetLines = 24;
     internal const int MaximumSetNameLength = 55;
-    internal const string TransferFolder = "TldItemSpawner.Sets";
     private const int RecentLimit = 30;
     private const int MaximumSetFileBytes = 65536;
     private static readonly JsonSerializerOptions ExportJson = new() { WriteIndented = true };
     private static readonly StringComparer Keys = StringComparer.OrdinalIgnoreCase;
     private readonly string path;
-    private readonly string transferPath;
+    private readonly string legacyTransferPath;
     private readonly MelonLogger.Instance logger;
     private readonly SavedData data;
 
     internal SavedItems(string path, MelonLogger.Instance logger)
     {
-        this.path = path;
-        transferPath = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(path))!, TransferFolder);
+        this.path = Path.GetFullPath(path);
+        legacyTransferPath = Path.Combine(Path.GetDirectoryName(this.path)!, "TldItemSpawner.Sets");
         this.logger = logger;
         data = Read();
     }
@@ -38,6 +37,7 @@ internal sealed class SavedItems
     internal int Revision { get; private set; }
     internal IReadOnlyList<string> Recent => data.Recent;
     internal IReadOnlyList<SavedSet> Sets => data.Sets;
+    internal string SetFileDirectory => Directory.Exists(legacyTransferPath) ? legacyTransferPath : Path.GetDirectoryName(path)!;
     internal bool IsFavorite(string key) => data.Favorites.Contains(key, Keys);
     internal int RecentRank(string key) => data.Recent.FindIndex(value => Keys.Equals(value, key));
 
@@ -85,17 +85,27 @@ internal sealed class SavedItems
             Save();
     }
 
-    internal bool ExportSet(SavedSet set)
+    internal static string SuggestedExportName(SavedSet set)
+    {
+        char[] invalid = Path.GetInvalidFileNameChars();
+        string safeName = new(set.Name.Take(36).Select(character =>
+            invalid.Contains(character) || char.IsControl(character) ? '_' : character).ToArray());
+        string identifier = Guid.TryParse(set.Id, out Guid parsed) ? parsed.ToString("N")[..10] : Guid.NewGuid().ToString("N")[..10];
+        return $"{safeName}-{identifier}.json";
+    }
+
+    internal bool ExportSet(SavedSet set, string filename)
     {
         try
         {
-            Directory.CreateDirectory(transferPath);
-            char[] invalid = Path.GetInvalidFileNameChars();
-            string safeName = new(set.Name.Take(36).Select(character =>
-                invalid.Contains(character) || char.IsControl(character) ? '_' : character).ToArray());
-            string identifier = Guid.TryParse(set.Id, out Guid parsed) ? parsed.ToString("N")[..10] : Guid.NewGuid().ToString("N")[..10];
-            string filename = Path.Combine(transferPath, $"{safeName}-{identifier}.json");
-            WriteJson(filename, new TransferSet("TldItemSpawnerSet", 1, set.Name, set.Items), ExportJson);
+            bool hasExtension = Path.HasExtension(filename);
+            if (!hasExtension)
+                filename += ".json";
+            filename = Path.GetFullPath(filename);
+            if (string.Equals(filename, path, StringComparison.OrdinalIgnoreCase))
+                return false;
+            // A filename inferred from the selection might not have been covered by the overwrite prompt.
+            WriteJson(filename, new TransferSet("TldItemSpawnerSet", 1, set.Name, set.Items), ExportJson, hasExtension);
             return true;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
@@ -105,15 +115,14 @@ internal sealed class SavedItems
         }
     }
 
-    internal SetImportResult ImportSets()
+    internal SetImportResult ImportSets(IEnumerable<string> files)
     {
         var additions = new List<SavedSet>();
         int present = 0;
         int invalid = 0;
         try
         {
-            Directory.CreateDirectory(transferPath);
-            foreach (string file in Directory.EnumerateFiles(transferPath, "*.json").OrderBy(Path.GetFileName, Keys))
+            foreach (string file in files)
             {
                 TransferSet? transfer;
                 try
@@ -214,14 +223,14 @@ internal sealed class SavedItems
         }
     }
 
-    private static void WriteJson<T>(string file, T value, JsonSerializerOptions? options = null)
+    private static void WriteJson<T>(string file, T value, JsonSerializerOptions? options = null, bool overwrite = true)
     {
         string temporary = file + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
             using (var stream = File.Open(temporary, FileMode.CreateNew, FileAccess.Write))
                 JsonSerializer.Serialize(stream, value, options);
-            File.Move(temporary, file, true);
+            File.Move(temporary, file, overwrite);
         }
         finally
         {

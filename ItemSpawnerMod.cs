@@ -13,7 +13,7 @@ using UnityEngine.AddressableAssets;
 using GameInput = Il2Cpp.InputManager;
 using UnityObject = UnityEngine.Object;
 
-[assembly: MelonInfo(typeof(TldItemSpawner.ItemSpawnerMod), "Item Spawner", "1.4.0", "happyloa")]
+[assembly: MelonInfo(typeof(TldItemSpawner.ItemSpawnerMod), "Item Spawner", "1.4.1", "happyloa")]
 [assembly: MelonGame("Hinterland", "TheLongDark")]
 
 namespace TldItemSpawner;
@@ -151,11 +151,21 @@ public sealed class ItemSpawnerMod : MelonMod
 
     private void UpdateOpenWindow()
     {
-        if (closeRequested || !Application.isFocused || Input.GetKeyDown(KeyCode.Escape) ||
+        if (closeRequested || player == null || player.PlayerIsDead() ||
+            openScene != GameManager.m_ActiveScene || GameManager.IsMainMenuActive())
+        {
+            Close();
+            return;
+        }
+
+        // The system dialog takes focus from Unity until the player finishes choosing a file.
+        if (view.UpdateSetFileDialog(LoggerInstance))
+            return;
+
+        if (!Application.isFocused || Input.GetKeyDown(KeyCode.Escape) ||
             (!view.SearchFocused && settings.OpenKey != KeyCode.None && Input.GetKeyDown(settings.OpenKey)) ||
-            player == null || player.PlayerIsDead() || player.GetControlMode() != PlayerControlMode.Locked ||
-            openScene != GameManager.m_ActiveScene || GameManager.IsMainMenuActive() ||
-            InterfaceManager.IsPanelLoadingEnabledOrLoading() || GameInput.m_CurrentContext != context)
+            player.GetControlMode() != PlayerControlMode.Locked || InterfaceManager.IsPanelLoadingEnabledOrLoading() ||
+            GameInput.m_CurrentContext != context)
         {
             Close();
             return;
