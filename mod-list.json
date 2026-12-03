@@ -17,7 +17,9 @@
       "tags": "spawn, items, gear, inventory, decorations, cheat",
       "categories": ["Cheats", "Gear Items"],
       "gameversion": ["vanilla"],
-      "images": [],
+      "images": [
+        "https://raw.githubusercontent.com/happyloa/TldItemSpawner/main/assets/item-spawner-thumbnail.jpg"
+      ],
       "dependencies": ["ModSettings"],
       "aliases": ["Item Spawner", "物品生成器"],
       "status": {
