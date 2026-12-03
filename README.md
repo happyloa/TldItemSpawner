@@ -1,5 +1,7 @@
 # Item Spawner for The Long Dark
 
+![Item Spawner cover with survival gear in a snowy forest](assets/item-spawner-thumbnail.jpg)
+
 Install [MelonLoader](https://github.com/LavaGang/MelonLoader) and [ModSettings](https://github.com/DigitalzombieTLD/ModSettings/releases), then place [TldItemSpawner.dll](https://github.com/happyloa/TldItemSpawner/releases/latest) in the game's `Mods` directory. Built against the Windows Steam Survival build 2.60, MelonLoader 0.7.3, and ModSettings 2.2.5.
 
 In Survival Mode, press **P** to open the item spawner. Choose an item, set the quantity and condition, then click **Spawn at feet**. Each time the menu opens, quantity starts at **1** and condition starts at **100%**. Press **Esc** or click **×** to close it. The keyboard shortcut and menu language are configurable under **Options → Mod Settings → Item Spawner**.
