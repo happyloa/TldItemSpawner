@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -95,6 +96,7 @@ end run";
         return path.Length == 0 ? null : path;
     }
 
+    [SupportedOSPlatform("windows")]
     private static class Windows
     {
         private const uint OverwritePrompt = 0x00000002;
