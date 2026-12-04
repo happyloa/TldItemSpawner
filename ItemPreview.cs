@@ -23,13 +23,18 @@ internal sealed class ItemPreview
 
     internal void Update(CatalogItem? item, int condition)
     {
-        string? nextRoute = null;
-        if (item != null)
-            nextRoute = item.Guid.Length > 0 ? item.Guid : item.AssetKey.Length > 0 ? item.AssetKey : item.Key;
-        if (selectedKey != item?.Key || route != nextRoute)
+        if (item is null)
+        {
+            if (selectedKey is not null || route is not null)
+                Clear();
+            return;
+        }
+
+        string nextRoute = item.Guid.Length > 0 ? item.Guid : item.AssetKey.Length > 0 ? item.AssetKey : item.Key;
+        if (selectedKey != item.Key || route != nextRoute)
         {
             Clear();
-            selectedKey = item?.Key;
+            selectedKey = item.Key;
             route = nextRoute;
             if (!string.IsNullOrEmpty(route))
             {
@@ -40,7 +45,7 @@ internal sealed class ItemPreview
 
         try
         {
-            if (item != null && (prefab is not { } asset || asset.IsDone) &&
+            if ((prefab is not { } asset || asset.IsDone) &&
                 (!readPrefab || (item.Primary != Category.Decor && appliedCondition != condition)))
             {
                 bool first = !readPrefab;

@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -42,28 +43,28 @@ on run argv
     end try
 end run";
 
-    private static string? ShowLinux(string title, string directory, string? suggestedName, CancellationToken cancellation)
+    private static async Task<string?> ShowLinux(string title, string directory, string? suggestedName, CancellationToken cancellation)
     {
         bool save = suggestedName != null;
         string start = suggestedName != null ? Path.Combine(directory, suggestedName)
             : Path.EndsInDirectorySeparator(directory) ? directory : directory + Path.DirectorySeparatorChar;
         string? desktop = Environment.GetEnvironmentVariable("XDG_CURRENT_DESKTOP");
         bool preferKde = desktop?.Contains("KDE", StringComparison.OrdinalIgnoreCase) == true;
-        try { return preferKde ? Kde() : Gtk(); }
+        try { return await (preferKde ? Kde() : Gtk()).ConfigureAwait(false); }
         catch (Exception error) when (error is Win32Exception or IOException)
         {
-            return preferKde ? Gtk() : Kde();
+            return await (preferKde ? Gtk() : Kde()).ConfigureAwait(false);
         }
 
-        string? Kde() => Run("kdialog", cancellation, "--title", title,
+        Task<string?> Kde() => Run("kdialog", cancellation, "--title", title,
             save ? "--getsavefilename" : "--getopenfilename", start, "JSON (*.json)");
 
-        string? Gtk() => save
+        Task<string?> Gtk() => save
             ? Run("zenity", cancellation, "--file-selection", "--save", "--confirm-overwrite", $"--title={title}", $"--filename={start}", "--file-filter=JSON | *.json *.JSON")
             : Run("zenity", cancellation, "--file-selection", $"--title={title}", $"--filename={start}", "--file-filter=JSON | *.json *.JSON");
     }
 
-    private static string? Run(string executable, CancellationToken cancellation, params string[] arguments)
+    private static async Task<string?> Run(string executable, CancellationToken cancellation, params string[] arguments)
     {
         cancellation.ThrowIfCancellationRequested();
         var start = new ProcessStartInfo(executable)
@@ -81,19 +82,29 @@ end run";
             try { process.Kill(); }
             catch (Exception error) when (error is InvalidOperationException or Win32Exception) { }
         });
-        var output = process.StandardOutput.ReadToEndAsync();
-        var errors = process.StandardError.ReadToEndAsync();
-        process.WaitForExit();
+        var output = ReadDialogOutput(process.StandardOutput, cancellation);
+        var errors = ReadDialogOutput(process.StandardError, cancellation);
+        await Task.WhenAll(output, errors, process.WaitForExitAsync(cancellation)).ConfigureAwait(false);
         cancellation.ThrowIfCancellationRequested();
-        string message = errors.GetAwaiter().GetResult();
+        string message = await errors.ConfigureAwait(false);
         if (process.ExitCode == 1 && executable != "/usr/bin/osascript" &&
             !message.Contains("display", StringComparison.OrdinalIgnoreCase) &&
             !message.Contains("platform plugin", StringComparison.OrdinalIgnoreCase))
             return null;
         if (process.ExitCode != 0)
             throw new IOException($"{executable} exited with code {process.ExitCode}: {message.Trim()}");
-        string path = output.GetAwaiter().GetResult().TrimEnd('\r', '\n');
+        string path = (await output.ConfigureAwait(false)).TrimEnd('\r', '\n');
         return path.Length == 0 ? null : path;
+    }
+
+    private static async Task<string> ReadDialogOutput(StreamReader reader, CancellationToken cancellation)
+    {
+        var result = new StringBuilder();
+        var buffer = new char[1024];
+        int read;
+        while ((read = await reader.ReadAsync(buffer.AsMemory(), cancellation).ConfigureAwait(false)) != 0)
+            result.Append(buffer, 0, read);
+        return result.ToString();
     }
 
     [SupportedOSPlatform("windows")]
