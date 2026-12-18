@@ -8,10 +8,10 @@
       "name": "TldItemSpawner",
       "displayName": "Item Spawner",
       "type": "mod",
-      "version": "1.5.2",
+      "version": "1.5.3",
       "released": "2026-12-01",
-      "updated": "2026-12-03",
-      "downloadURL": "https://github.com/happyloa/TldItemSpawner/releases/download/v1.5.2/TldItemSpawner.dll",
+      "updated": "2026-12-18",
+      "downloadURL": "https://github.com/happyloa/TldItemSpawner/releases/download/v1.5.3/TldItemSpawner.dll",
       "modURL": "https://github.com/happyloa/TldItemSpawner",
       "description": "Press P in Survival Mode to search, preview, and place batches of gear and decorations. Includes category filters, item sources, favorites, undo, reusable sets with import and export, and 19 interface languages.",
       "tags": "spawn, items, gear, inventory, decorations, cheat",
@@ -25,12 +25,12 @@
       "status": {
         "working": true,
         "beta": false,
-        "patchnotes": "Preserves profiles changed by another instance, restores controls if menu cleanup fails, waits for the catalog before placing sets with unresolved items, and normalizes pasted set names for reliable export and import.",
-        "notes": "",
+        "patchnotes": "Deleting text and shortening export filenames now preserve emoji and other multi-character symbols. Repeated batches skip unchanged history writes. Favorites and Recent use faster lookups, and large batches spread costly placements across frames.",
+        "notes": "Built against Survival 2.61. In-game verification is pending.",
         "issues": ""
       },
       "testedon": {
-        "tldversion": "2.60",
+        "tldversion": "2.61",
         "mlversion": "0.7.3"
       },
       "updater": {
