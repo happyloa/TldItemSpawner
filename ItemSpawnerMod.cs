@@ -13,7 +13,7 @@ using UnityEngine.AddressableAssets;
 using GameInput = Il2Cpp.InputManager;
 using UnityObject = UnityEngine.Object;
 
-[assembly: MelonInfo(typeof(TldItemSpawner.ItemSpawnerMod), "Item Spawner", "1.5.2", "happyloa")]
+[assembly: MelonInfo(typeof(TldItemSpawner.ItemSpawnerMod), "Item Spawner", "1.5.3", "happyloa")]
 [assembly: MelonGame("Hinterland", "TheLongDark")]
 
 namespace TldItemSpawner;
@@ -44,7 +44,7 @@ public sealed class ItemSpawnerMod : MelonMod
         ClassInjector.RegisterTypeInIl2Cpp<SpawnerInputContext>();
         SpawnUndo.Current = undo;
         catalog = new ItemCatalog(LoggerInstance);
-        saved = new SavedItems(Path.Combine(MelonEnvironment.UserDataDirectory, "TldItemSpawner.lists.json"), LoggerInstance);
+        saved = new SavedItems(Path.Combine(MelonEnvironment.UserDataDirectory, "TldItemSpawner.lists.json"), message => LoggerInstance.Warning(message));
         view = new SpawnerView(catalog, saved, new ItemPreview(LoggerInstance));
         settings.AddToModSettings("Item Spawner / 物品生成器");
         LoggerInstance.Msg("Ready. Open the item spawner in gameplay with the key set in Mod Settings (default P).");
@@ -257,6 +257,8 @@ public sealed class ItemSpawnerMod : MelonMod
             request = new SpawnBatch(lines, transform);
     }
 
+    private static readonly long SpawnBudgetTicks = System.Diagnostics.Stopwatch.Frequency * 2 / 1000;
+
     private void ContinueSpawn(SpawnBatch job)
     {
         if (player == null)
@@ -265,8 +267,12 @@ public sealed class ItemSpawnerMod : MelonMod
             return;
         }
 
+        // Always try one placement. Yield after expensive prefabs without increasing the six-object ceiling.
+        long started = System.Diagnostics.Stopwatch.GetTimestamp();
         for (int attempt = 0; attempt < 6 && job.Index < job.Lines.Length; attempt++)
         {
+            if (attempt > 0 && System.Diagnostics.Stopwatch.GetTimestamp() - started >= SpawnBudgetTicks)
+                break;
             var line = job.Lines[job.Index];
             try
             {

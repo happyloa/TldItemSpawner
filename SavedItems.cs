@@ -1,9 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
-using MelonLoader;
 
 namespace TldItemSpawner;
 
@@ -25,17 +25,20 @@ internal sealed class SavedItems
     private readonly string path;
     private readonly string lockPath;
     private readonly string legacyTransferPath;
-    private readonly MelonLogger.Instance logger;
+    private readonly Action<string> warn;
+    private readonly HashSet<string> favoritesIndex = new(Keys);
+    private readonly Dictionary<string, int> recentRanks = new(Keys);
     private SavedData data;
     private byte[]? profileBytes;
 
-    internal SavedItems(string path, MelonLogger.Instance logger)
+    internal SavedItems(string path, Action<string> warn)
     {
         this.path = Path.GetFullPath(path);
         lockPath = this.path + ".lock";
         legacyTransferPath = Path.Combine(Path.GetDirectoryName(this.path)!, "TldItemSpawner.Sets");
-        this.logger = logger;
+        this.warn = warn;
         data = Read();
+        UpdateIndexes(null);
     }
 
     internal int Revision { get; private set; }
@@ -43,8 +46,23 @@ internal sealed class SavedItems
     internal bool ProfileUnreadable { get; private set; }
     internal bool ProfileChanged { get; private set; }
     internal string SetFileDirectory => Directory.Exists(legacyTransferPath) ? legacyTransferPath : Path.GetDirectoryName(path)!;
-    internal bool IsFavorite(string key) => data.Favorites.Contains(key, Keys);
-    internal int RecentRank(string key) => data.Recent.FindIndex(value => Keys.Equals(value, key));
+    internal bool IsFavorite(string key) => favoritesIndex.Contains(key);
+    internal int RecentRank(string key) => recentRanks.GetValueOrDefault(key, -1);
+
+    private void UpdateIndexes(SavedData? previous)
+    {
+        if (previous?.Favorites != data.Favorites)
+        {
+            favoritesIndex.Clear();
+            favoritesIndex.UnionWith(data.Favorites);
+        }
+        if (previous?.Recent != data.Recent)
+        {
+            recentRanks.Clear();
+            for (int i = 0; i < data.Recent.Count; i++)
+                recentRanks[data.Recent[i]] = i;
+        }
+    }
 
     internal bool ToggleFavorite(string key)
     {
@@ -60,17 +78,15 @@ internal sealed class SavedItems
     internal bool RecordRecent(IEnumerable<string> keys)
     {
         var recent = data.Recent.ToList();
-        bool changed = false;
         foreach (string key in keys)
         {
             recent.RemoveAll(value => Keys.Equals(value, key));
             recent.Insert(0, key);
-            changed = true;
         }
-        if (!changed)
-            return true;
         if (recent.Count > RecentLimit)
             recent.RemoveRange(RecentLimit, recent.Count - RecentLimit);
+        if (recent.SequenceEqual(data.Recent, Keys))
+            return !ProfileUnreadable && !ProfileChanged;
         return TrySave(data with { Recent = recent });
     }
 
@@ -96,10 +112,28 @@ internal sealed class SavedItems
         return sets.Count == data.Sets.Count || TrySave(data with { Sets = sets });
     }
 
+    internal static string LimitText(string value, int limit)
+    {
+        if (value.Length <= limit)
+            return value;
+        int end = 0;
+        while (end < limit)
+        {
+            int next = end + StringInfo.GetNextTextElementLength(value, end);
+            if (next > limit)
+                break;
+            end = next;
+        }
+        return value[..end];
+    }
+
+    internal static string RemoveLast(string value) =>
+        value.Length == 0 ? value : value[..StringInfo.ParseCombiningCharacters(value)[^1]];
+
     internal static string SuggestedExportName(SavedSet set)
     {
         char[] invalid = Path.GetInvalidFileNameChars();
-        string safeName = new(set.Name.Take(36).Select(character =>
+        string safeName = new(LimitText(set.Name, 36).Select(character =>
             invalid.Contains(character) || char.IsControl(character) ? '_' : character).ToArray());
         string identifier = Guid.TryParse(set.Id, out Guid parsed) ? parsed.ToString("N")[..10] : Guid.NewGuid().ToString("N")[..10];
         return $"{safeName}-{identifier}.json";
@@ -124,7 +158,7 @@ internal sealed class SavedItems
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            logger.Warning($"Could not export the Item Spawner set: {error.Message}");
+            warn($"Could not export the Item Spawner set: {error.Message}");
             return false;
         }
     }
@@ -139,7 +173,7 @@ internal sealed class SavedItems
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
         {
-            logger.Warning($"Could not import {Path.GetFileName(file)}: {error.Message}");
+            warn($"Could not import {Path.GetFileName(file)}: {error.Message}");
             return new SetImportResult(SetImportStatus.Invalid);
         }
 
@@ -202,7 +236,7 @@ internal sealed class SavedItems
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
         {
             ProfileUnreadable = true;
-            logger.Warning($"Could not read saved Item Spawner lists: {error.Message}");
+            warn($"Could not read saved Item Spawner lists: {error.Message}");
             return new SavedData();
         }
     }
@@ -222,13 +256,15 @@ internal sealed class SavedItems
             if (!WriteFile(path, nextBytes, profileBytes != null, ProfileIsCurrent))
                 return false;
             profileBytes = nextBytes;
+            var previous = data;
             data = next;
+            UpdateIndexes(previous);
             Revision++;
             return true;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            logger.Warning($"Could not save Item Spawner lists: {error.Message}");
+            warn($"Could not save Item Spawner lists: {error.Message}");
             return false;
         }
     }
@@ -239,7 +275,7 @@ internal sealed class SavedItems
         if (profileBytes == null ? current == null : current != null && profileBytes.AsSpan().SequenceEqual(current))
             return true;
         ProfileChanged = true;
-        logger.Warning("Item Spawner lists changed on disk. Restart the game to reload them before saving.");
+        warn("Item Spawner lists changed on disk. Restart the game to reload them before saving.");
         return false;
     }
 

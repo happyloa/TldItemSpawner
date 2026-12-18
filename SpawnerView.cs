@@ -593,7 +593,7 @@ internal sealed partial class SpawnerView
                     value = (searchSelectAll ? "" : original) + pasted;
             }
             else if (current.keyCode == KeyCode.Backspace || current.keyCode == KeyCode.Delete)
-                value = searchSelectAll || original.Length == 0 ? "" : original[..^1];
+                value = searchSelectAll ? "" : SavedItems.RemoveLast(original);
             else if (current.keyCode == KeyCode.Return || current.keyCode == KeyCode.KeypadEnter || current.keyCode == KeyCode.Tab)
                 focusedField = TextField.None;
             else if (!shortcut && !current.alt && current.character != '\0' && !char.IsControl(current.character) &&
@@ -606,8 +606,7 @@ internal sealed partial class SpawnerView
                 current.Use();
         }
 
-        if (value.Length > limit)
-            value = value[..limit];
+        value = SavedItems.LimitText(value, limit);
         bool focused = focusedField == field;
         Paint(rect, focused ? Selected : Field);
         float padding = numeric ? 2 : 10;

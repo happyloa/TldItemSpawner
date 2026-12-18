@@ -2,7 +2,7 @@
 
 ![Item Spawner cover with survival gear in a snowy forest](assets/item-spawner-thumbnail.jpg)
 
-Install [MelonLoader](https://github.com/LavaGang/MelonLoader) and [ModSettings](https://github.com/DigitalzombieTLD/ModSettings/releases), then place [TldItemSpawner.dll](https://github.com/happyloa/TldItemSpawner/releases/latest) in the game's `Mods` directory. Built against the Windows Steam Survival build 2.60, MelonLoader 0.7.3, and ModSettings 2.2.5.
+Install [MelonLoader](https://github.com/LavaGang/MelonLoader) and [ModSettings](https://github.com/DigitalzombieTLD/ModSettings/releases), then place [TldItemSpawner.dll](https://github.com/happyloa/TldItemSpawner/releases/latest) in the game's `Mods` directory. Built against the Windows Steam Survival build 2.61, MelonLoader 0.7.3, and ModSettings 2.2.6.
 
 In Survival Mode, press **P** to open the item spawner. Choose an item, set the quantity and condition, then click **Spawn at feet**. Each time the menu opens, quantity starts at **1** and condition starts at **100%**. Press **Esc** or click **×** to close it. The keyboard shortcut and menu language are configurable under **Options → Mod Settings → Item Spawner**.
 
@@ -32,7 +32,7 @@ Supported item assets include the Instant Camera, recipe cards, Technical Backpa
 
 ## 繁體中文
 
-先安裝 [MelonLoader](https://github.com/LavaGang/MelonLoader) 與 [ModSettings](https://github.com/DigitalzombieTLD/ModSettings/releases)，再將 [TldItemSpawner.dll](https://github.com/happyloa/TldItemSpawner/releases/latest) 放進遊戲的 `Mods` 資料夾。模組以 Windows Steam 生存版 2.60、MelonLoader 0.7.3 和 ModSettings 2.2.5 編譯。
+先安裝 [MelonLoader](https://github.com/LavaGang/MelonLoader) 與 [ModSettings](https://github.com/DigitalzombieTLD/ModSettings/releases)，再將 [TldItemSpawner.dll](https://github.com/happyloa/TldItemSpawner/releases/latest) 放進遊戲的 `Mods` 資料夾。模組以 Windows Steam 生存版 2.61、MelonLoader 0.7.3 和 ModSettings 2.2.6 編譯。
 
 在生存模式中按 **P**，選取物品及數量、狀況，再按 **生成到腳邊**。每次開啟選單時預設為 **1 件、100% 狀況**。按 **Esc** 或右上角 **×** 關閉。可在 **選項 → Mod Settings → Item Spawner / 物品生成器** 更改按鍵及選單語言。
 
@@ -68,3 +68,9 @@ dotnet build TldItemSpawner.csproj -c Release
 ```
 
 The compiled mod is in `bin/Release/net6.0/TldItemSpawner.dll`. The project references the local game, loader, and ModSettings assemblies. The release contains just the mod DLL.
+
+Run the profile, set transfer, and Unicode checks with the .NET 10 SDK. These checks run without the game.
+
+```powershell
+dotnet run -c Release --project tests/ItemSpawner.Tests.csproj
+```
